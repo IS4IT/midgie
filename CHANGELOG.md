@@ -9,12 +9,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`midgie pull`: from the server into the tree.** It reads the run's objects from a server and writes everything the tree's own files do not declare into a remainder folder, one file per object (`<remainder>/<Type>/<name>.<oid>.xml`), for `git diff` to review. The tree's files are left as they are; where they and the server disagree, pull says so. A list entry without a natural key that the server edited is a conflict: that object's file is left as it was and pull exits 2. `--dry-run` shows the change as a diff. Operational items, value metadata, container ids, protected values and `apply=never` items are left out, and pulling an unchanged server twice writes the same bytes. See `docs/pull.md`.
+- **`remainder=yes|no` in the policy file** decides which objects pull writes a file for: an object the tree manages gets one unless a rule says `no`, any other object only where a rule says `yes` (`RoleType/*  remainder=yes`). A built-in rule keeps midgie's own `midgie-state` table out of every tree.
+- **`--remainder` / `remainder`, the folder pull writes to,** set in the tree-local `.midgie.properties`. `deploy` and a live `diff` read it too — see below.
 - **`apply=never` in the policy file.** An item under such a rule is the server's own: midgie does not write it on create, change it, or remove it, not even under `--scope full`. It is the exception list for an object the tree owns whole — `SystemConfigurationType/*/logging  apply=never` keeps the log levels an administrator raises while the rest of the system configuration is deployed with `scope=full`. A file that declares such an item is warned that its value is ignored. `init --write-policy` lists it among its examples.
 - **`--stages` / `stages`, the tree's stage folders.** A tree that keeps one folder per stage names them as globs (`stages = stages/*` in the tree-local `.midgie.properties`), so that another stage's files do not count as part of the object a run deploys — see below.
 
 ### Changed
 
+- **An object deployed with its remainder file is deployed whole.** With the remainder file and every other file of the object in the run, the object runs under `--scope full` and `--multivalue replace`, so what was added on the server since the last pull is removed. A scope or multivalue given on the command line, in a config file or by a policy rule for the object wins over that; deploying the managed files without the remainder keeps `--scope present`.
 - **`--scope full` applies only when the run holds every file of the object.** Full scope deletes what the object's files leave out, so deploying one file of an object described by several deleted what the others declare. `deploy` and a live `diff` now read the identity of every object file in the tree (the tree-local config's folder, or the git checkout) and deploy an object with files outside the run under `--scope present`, naming those files in a note; deploy them together and full scope applies. Paths outside any checkout and tree-local config keep full scope as before. The note about an object split across files is printed on untracked runs too now, and names the files from the tree root.
+- **Two long values that contradict each other are shown as a diff more often.** The lines both share at the start and the end no longer count towards the size limit, so a long script that differs in one place is shown as a diff rather than twice in full.
 
 ## [0.21.0] - 2026-12-03
 
