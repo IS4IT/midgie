@@ -5,6 +5,17 @@ All notable changes to midgie are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`apply=never` in the policy file.** An item under such a rule is the server's own: midgie does not write it on create, change it, or remove it, not even under `--scope full`. It is the exception list for an object the tree owns whole — `SystemConfigurationType/*/logging  apply=never` keeps the log levels an administrator raises while the rest of the system configuration is deployed with `scope=full`. A file that declares such an item is warned that its value is ignored. `init --write-policy` lists it among its examples.
+- **`--stages` / `stages`, the tree's stage folders.** A tree that keeps one folder per stage names them as globs (`stages = stages/*` in the tree-local `.midgie.properties`), so that another stage's files do not count as part of the object a run deploys — see below.
+
+### Changed
+
+- **`--scope full` applies only when the run holds every file of the object.** Full scope deletes what the object's files leave out, so deploying one file of an object described by several deleted what the others declare. `deploy` and a live `diff` now read the identity of every object file in the tree (the tree-local config's folder, or the git checkout) and deploy an object with files outside the run under `--scope present`, naming those files in a note; deploy them together and full scope applies. Paths outside any checkout and tree-local config keep full scope as before. The note about an object split across files is printed on untracked runs too now, and names the files from the tree root.
+
 ## [0.21.0] - 2026-12-03
 
 ### Added
