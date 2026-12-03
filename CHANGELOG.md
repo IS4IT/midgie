@@ -14,6 +14,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **midgie bundles the midPoint 4.11.1 schema.** A 4.11.1 server no longer gets the warning that it runs a newer patch release than the bundled schema. The served range stays `4.10.3 to 4.11.x`. 4.11.1 only adds items, all in midPoint's smart-integration and connector-development features: `useAiService` and `configuredAssociationPair` in the suggestion tasks, `saveToConnectorDirectory` and `updateConnectorVersion` in a connector export, and `testObject` in a connector development's testing. A 4.11.0 server is served as before, and rejects a desired object that uses one of them at deploy. The libraries midPoint brings move up a patch release with it: Jackson 2.21.8, Spring 7.0.10, slf4j 2.0.20.
+
 - **`deploy --plan` ends with the plan's folder followed by a space instead of a full stop** — `Wrote 3 plan file(s) to ~/.local/state/midgie/<deployment>/plan — apply with: …` — so a double-click in a terminal selects the path without the dot. `--apply-plan --dry-run` and the note about a discarded unfinished plan name the folder the same way.
 
 - **The policy line no longer counts the built-in rules twice.** A file line that restates a built-in rule, as `init --write-policy` writes them all, now counts with the built-ins, so the file `init --write-policy` seeds reports `(0 rule(s), plus 9 built-in)` instead of `(9 rule(s), plus 9 built-in)`.
@@ -24,7 +26,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-- **Guava is 33.7.2.** The midPoint 4.11.0 schema brings Guava 32.1.2-jre, which GHSA-xxph-c9ww-hj94 (CVE-2026-102554) affects: a denial of service through unthrottled memory allocation during deserialization. midgie now pins 33.7.2, which fixes it, in the JAR, the image and the SBOM. midgie uses no Guava API itself and deserializes no Java objects, so the exposure was small.
+- **Guava is 33.8.0.** The midPoint 4.11.0 schema brought Guava 32.1.2-jre, which GHSA-xxph-c9ww-hj94 (CVE-2026-102554) affects: a denial of service through unthrottled memory allocation during deserialization. midPoint 4.11.1 brings 33.8.0, which fixes it, into the JAR, the image and the SBOM. midgie uses no Guava API itself and deserializes no Java objects, so the exposure was small.
 
 ## [0.20.0] - 2026-10-23
 

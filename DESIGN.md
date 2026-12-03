@@ -24,7 +24,7 @@ already ships the engine (`PrismObject.diff`); this CLI is the glue. The offline
 independently useful (drift detection, migration deltas, dry-run, review), which is what makes it worth
 open-sourcing rather than burying in a pipeline.
 
-## Engine (all confirmed against midPoint 4.10.x and 4.11.0)
+## Engine (all confirmed against midPoint 4.10.x, 4.11.0 and 4.11.1)
 
 The core is ~5 lines:
 
@@ -334,7 +334,7 @@ with midPoint Studio, ninja, and REST `PUT`. Behaviour is controlled by flags:
   superset of what an older patch on the same line sends.
 
   A build also serves the **line before** its own, from `midpoint.oldestSupported` in `pom.xml` on (4.10.3
-  for the 4.11.0 build). A new line keeps the old one's data model, as Evolveum states for 4.11: the
+  for the 4.11.1 build). A new line keeps the old one's data model, as Evolveum states for 4.11: the
   4.10.5 → 4.11.0 schema change is additions (new types, items, enum values and object types), items moved
   up into a new supertype under the same path, two experimental items whose type was widened
   (`ReportDataType/data`, an association's `associationObject`), and the removal of eight

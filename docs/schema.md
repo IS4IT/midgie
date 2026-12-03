@@ -19,7 +19,7 @@ The bundled `midpoint-schema` jar is the *compile-time* object model, so it deci
 ## Targeting another midPoint version
 
 The bundled base schema is version-specific. To target a different midPoint major line, bump
-`<midpoint.version>` in `pom.xml` (default **4.11.0**) **and** `MP_VER` in `docker/.env`, move
+`<midpoint.version>` in `pom.xml` (default **4.11.1**) **and** `MP_VER` in `docker/.env`, move
 `<midpoint.oldestSupported>` (default **4.10.3**) to the line before it, then rebuild. A build-time check
 fails if `<midpoint.version>` and `MP_VER` drift apart. `bin/midgie --version` prints the tool version
 (from the git tag the build was cut from), the bundled schema and the servers it serves.

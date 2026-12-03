@@ -36,7 +36,7 @@ test stacks (e.g. `connector-sap` on 11080) without port clashes.
 `midgie` bundles midPoint's **compile-time base schema** for the version pinned by
 `<midpoint.version>` in `pom.xml`. It serves that line and the line before it from
 `<midpoint.oldestSupported>` on; a server outside that range can be misparsed. The rig runs
-the bundled version: both are pinned to **4.11.0** — to target another version, bump `MP_VER`
+the bundled version: both are pinned to **4.11.1** — to target another version, bump `MP_VER`
 in `docker/.env` **and** `midpoint.version` in `pom.xml` together, then rebuild.
 
 To run the live tests against the earlier line as well, start a second rig under its own
@@ -44,7 +44,7 @@ project name with `MP_VER` overridden for that run only (the build's version che
 `docker/.env`, which stays as it is). Run one rig at a time — they share the host port:
 
 ```bash
-docker compose -f docker/docker-compose.yml stop                              # the 4.11.0 rig
+docker compose -f docker/docker-compose.yml stop                              # the 4.11.1 rig
 MP_VER=4.10.5 docker compose -f docker/docker-compose.yml -p midgie_410 up -d  # the 4.10.5 rig
 mvn verify
 docker compose -f docker/docker-compose.yml -p midgie_410 stop
