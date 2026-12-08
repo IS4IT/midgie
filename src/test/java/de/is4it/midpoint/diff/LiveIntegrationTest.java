@@ -919,6 +919,47 @@ class LiveIntegrationTest {
     }
 
     @Test
+    void pullPurgeDeletesTheFilesOfAnObjectDeletedOnTheServerAndKeepsWhatWasNeverDeployed(@TempDir Path dir)
+            throws Exception {
+        assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
+        deleteDeployObjects();
+        assertEquals(0, run("init", "--create-state", "--url", HOST, "-u", USER, "-p", PASSWORD).exit);
+
+        Path tree = Files.createDirectories(dir.resolve("tree"));
+        Path roles = Files.createDirectories(tree.resolve("roles"));
+        Path deployed = roles.resolve("a.xml");
+        Files.writeString(deployed, splitRole("<description>Berlin</description>"), StandardCharsets.UTF_8);
+        assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
+        commit(tree, "tree");
+        assertEquals(0, run("deploy", tree.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
+                "--no-rollback-plan").exit);
+        // Written since, and not deployed yet: as absent from the server as a deleted object is.
+        Path fresh = roles.resolve("new.xml");
+        Files.writeString(fresh, "<role xmlns=\"" + NS + "\" oid=\"" + DEPLOY_MATCH_OID + "\">"
+                + "<name>IT Role Not Deployed Yet</name></role>", StandardCharsets.UTF_8);
+        commit(tree, "new role");
+        client.deleteObject("roles", DEPLOY_ROLE_OID);
+
+        CliResult plain = run("pull", tree.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, plain.exit, plain.out + plain.err);
+        assertTrue(Files.exists(deployed), "without --purge no file goes");
+
+        CliResult preview = run("pull", tree.toString(), "--purge", "--dry-run", "--url", HOST, "-u", USER, "-p",
+                PASSWORD);
+        assertEquals(1, preview.exit, preview.out + preview.err);
+        assertTrue(Files.exists(deployed) && preview.out.contains("+++ /dev/null"), preview.out + preview.err);
+
+        CliResult purged = run("pull", tree.toString(), "--purge", "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, purged.exit, purged.out + purged.err);
+        assertFalse(Files.exists(deployed), purged.err);
+        assertTrue(Files.exists(fresh), "never deployed here, so not deleted here: " + purged.err);
+        assertTrue(purged.err.contains("removed 1") && purged.err.contains("not recorded as having deployed"),
+                purged.err);
+
+        deleteDeployObjects();
+    }
+
+    @Test
     void pullEditsOnlyTheLinesOfAnItemTheServerChanged(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();

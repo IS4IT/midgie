@@ -47,6 +47,10 @@ import picocli.CommandLine.Parameters;
  * that, every file the tree has of the object counts, the ones outside the run included. And when the run is
  * the whole tree, the objects no file describes are written there too, for the types the policy marks
  * {@code import=yes}. The folder is only where new files land: from then on they are tree files like any other.
+ *
+ * <p>{@code --purge} deletes the files of objects that are gone from the server — on a whole-tree run with
+ * nothing uncommitted, and only where the server's tracking table records that this tree deployed the object
+ * there, which is what tells a deleted object from one not deployed yet.
  */
 @Command(
         name = "pull",
@@ -90,6 +94,12 @@ public class PullCommand implements Callable<Integer> {
             description = "The folder --import writes new files to, as <Type>/<name>.<oid>.xml. Default: 'imported' "
                     + "in the tree's root; usually set as 'import-dir' in the tree's .midgie.properties.")
     File importDir;
+
+    @Option(names = "--purge",
+            description = "Delete the files of objects that are gone from the server. Only on a run over the "
+                    + "whole tree, with nothing uncommitted, and only for objects this tree is recorded as having "
+                    + "deployed to that server ('midgie init --create-state').")
+    boolean purge;
 
     @Option(names = "--policy", paramLabel = "FILE",
             description = "Policy file: items it marks apply=never are not pulled, and its 'import' rules say "
@@ -143,7 +153,7 @@ public class PullCommand implements Callable<Integer> {
         }
     }
 
-    /** A change to one file: written anew ({@code before == null}) or rewritten. */
+    /** A change to one file: written anew ({@code before == null}), rewritten, or deleted ({@code text == null}). */
     private record Change(File file, String before, String text, String reason) {
     }
 
@@ -153,6 +163,9 @@ public class PullCommand implements Callable<Integer> {
 
     /** Objects of the run the server holds more of than the tree's files declare, on a run without --import. */
     private int withMore;
+
+    /** The objects of the run that the server does not hold. */
+    private final List<DeployObject> gone = new ArrayList<>();
 
     /** The tree's object files, or {@code null} when nothing says where the tree ends. */
     private TreeIndex index;
@@ -252,6 +265,13 @@ public class PullCommand implements Callable<Integer> {
             run = index.run(units, paths);
             wholeTree = index.covers(run, schemaFiles);
         }
+        FileTracking deployed = null;
+        if (purge) {
+            deployed = deployedFiles(prismContext, client, root, wholeTree);
+            if (deployed == null) {
+                return EXIT_ERROR;
+            }
+        }
         if (importNew) {
             if (importDir == null && root == null) {
                 System.err.println("midgie: --import needs a folder for new files: nothing says where this tree's "
@@ -339,6 +359,9 @@ public class PullCommand implements Callable<Integer> {
             }
             changes.addAll(objectChanges);
         }
+        if (purge) {
+            changes.addAll(purged(prismContext, client, deployed));
+        }
         Integer exit = finish(client, changes, unchanged);
         if (!dryRun) {
             markPulled(prismContext, client);
@@ -376,14 +399,113 @@ public class PullCommand implements Callable<Integer> {
             live = byName.isEmpty() ? null : byName.get(0);
         }
         if (live == null) {
-            note("note: " + unit.objectPath() + " is not on the server (deleted there, or not deployed yet); its "
-                    + "file(s) stay as they are.");
+            if (!purge) {
+                note("note: " + unit.objectPath() + " is not on the server (deleted there, or not deployed yet); "
+                        + "its file(s) stay as they are.");
+            }
+            gone.add(unit);
             unplaced.put(clazz.getSimpleName() + "/" + unit.name(), unit);
             return null;
         }
         Candidate candidate = new Candidate(clazz.getSimpleName(), type.getRestType(), live);
         candidate.managed = unit;
         return candidate;
+    }
+
+    /**
+     * What {@code --purge} goes by: the record of which files this tree deployed to the server. {@code null},
+     * with the reason said, when the run is not one that may delete files — it must hold the whole tree, so that
+     * no file of a deleted object is left behind; nothing may be uncommitted, so that git shows and undoes the
+     * deletions; and the server must track the tree, which is the only thing that tells an object deleted there
+     * from one that was never deployed there.
+     */
+    private FileTracking deployedFiles(PrismContext prismContext, MidpointRestClient client, File root,
+            boolean wholeTree) throws Exception {
+        String refusal = null;
+        DeploymentIdentity identity = DeploymentIdentity.of(paths.get(0), app);
+        if (root == null) {
+            refusal = "nothing says where this tree's root is (no .midgie.properties, no git repository)";
+        } else if (!wholeTree) {
+            refusal = "this run is part of the tree in " + shown(root) + "; pull the whole tree, or a profile "
+                    + "that lists all of its folders";
+        } else if (!identity.isAvailable()) {
+            refusal = identity.unavailableReason();
+        } else if (GitRevision.of(root).isDirty()) {
+            refusal = "the tree has uncommitted changes; commit or stash them first, so that git shows exactly "
+                    + "which files pull deleted";
+        }
+        PrismObject<? extends Objectable> table = null;
+        if (refusal == null) {
+            table = SyncState.find(prismContext, client);
+            if (table == null || !SyncState.isEnabled(table)) {
+                refusal = "the server does not track this tree ('midgie init --create-state'), so nothing tells "
+                        + "an object deleted there from one that was never deployed there";
+            }
+        }
+        if (refusal != null) {
+            System.err.println("midgie: --purge deletes nothing here: " + refusal + ".");
+            return null;
+        }
+        GitRevision git = identity.git();
+        List<String> scopes = new ArrayList<>();
+        for (File path : paths) {
+            String scope = git.scopeOf(path);
+            if (scope != null) {
+                scopes.add(scope);
+            }
+        }
+        return new FileTracking(git, identity.namespace(), scopes, SyncState.rows(table));
+    }
+
+    /**
+     * The deletions {@code --purge} makes: every file of an object the server no longer holds, when the tree is
+     * recorded as having deployed that object there. An object with no such record was never deployed to this
+     * server — new work, or another server's — and stays, with a note.
+     */
+    private List<Change> purged(PrismContext prismContext, MidpointRestClient client, FileTracking deployed)
+            throws Exception {
+        List<Change> deletions = new ArrayList<>();
+        for (DeployObject unit : gone) {
+            String recordedOid = null;
+            boolean recorded = false;
+            for (File file : unit.sourceFiles()) {
+                String path = deployed.pathOf(file);
+                if (path != null && deployed.deployedBlob(path) != null) {
+                    recorded = true;
+                    if (recordedOid == null) {
+                        recordedOid = deployed.deployedOid(path);
+                    }
+                }
+            }
+            if (!recorded) {
+                note("note: " + unit.objectPath() + " is not on the server, and this tree is not recorded as "
+                        + "having deployed it there (not deployed yet, or deployed from elsewhere); its file(s) "
+                        + "stay.");
+                continue;
+            }
+            boolean named = unit.oid() == null || unit.oid().isBlank();
+            if (named && recordedOid == null) {
+                note("note: " + unit.objectPath() + " has no OID, and the record of its deploy holds none either, "
+                        + "so nothing shows that the object is gone rather than renamed; its file(s) stay.");
+                continue;
+            }
+            if (named) {
+                // Looked up by name and not found: gone, or renamed. The OID it was deployed as says which.
+                ObjectTypes type = ObjectTypes.getObjectTypeIfKnown(unit.object().getCompileTimeClass());
+                PrismObject<? extends Objectable> renamed = LiveLookup.byOid(prismContext, client,
+                        unit.object().getCompileTimeClass(), type.getRestType(), recordedOid);
+                if (renamed != null) {
+                    warn(unit.objectPath() + " is on the server under another name, " + LiveLookup.nameOf(renamed)
+                            + " (" + recordedOid + "); its file(s) stay. Give the file that OID, and pull "
+                            + "takes the new name in.");
+                    continue;
+                }
+            }
+            for (File file : unit.sourceFiles()) {
+                deletions.add(new Change(file, read(file), null, "gone from the server"));
+            }
+        }
+        return deletions;
     }
 
     /**
@@ -721,18 +843,28 @@ public class PullCommand implements Callable<Integer> {
     /** Write (or with {@code --dry-run}, show) the changes, and report. */
     private Integer finish(MidpointRestClient client, List<Change> changes, int unchanged) throws IOException {
         int added = 0;
+        int removed = 0;
         for (Change change : changes) {
             String shown = shown(change.file());
             if (dryRun) {
                 System.out.println(diffOf(shown, change));
+            } else if (change.text() == null) {
+                Files.deleteIfExists(change.file().toPath());
+                File folder = change.file().getAbsoluteFile().getParentFile();
+                String[] left = (folder != null) ? folder.list() : null;
+                if (left != null && left.length == 0) {
+                    Files.deleteIfExists(folder.toPath()); // git does not keep an empty folder either
+                }
             } else {
                 write(change.file(), change.text());
             }
-            if (change.before() == null) {
+            if (change.text() == null) {
+                removed++;
+            } else if (change.before() == null) {
                 added++;
             }
             if (!quiet) {
-                String verb = (change.before() == null) ? "add" : "update";
+                String verb = (change.text() == null) ? "remove" : (change.before() == null) ? "add" : "update";
                 verb = dryRun ? "would " + verb : verb + (verb.endsWith("e") ? "d" : "ed");
                 System.err.println("  " + String.format("%-13s", verb) + shown
                         + ((change.reason() != null) ? "  (" + change.reason() + ")" : ""));
@@ -743,9 +875,11 @@ public class PullCommand implements Callable<Integer> {
                     + "'midgie pull --import' brings it in" + (debug || trace ? "." : " (-v names the items)."));
         }
         if (!quiet) {
+            int written = changes.size() - removed;
             System.err.println("midgie: pull from " + client.host() + ": " + (dryRun ? "would write " : "wrote ")
-                    + changes.size() + " file(s)" + (added > 0 ? ", " + added + " of them new in "
-                    + shown(layout.root()) : "") + "; " + unchanged + " object(s) unchanged"
+                    + written + " file(s)" + (added > 0 ? ", " + added + " of them new in "
+                    + shown(layout.root()) : "") + (removed > 0 ? (dryRun ? ", would remove " : ", removed ")
+                    + removed : "") + "; " + unchanged + " object(s) unchanged"
                     + (skipped > 0 ? ", " + skipped + " left as they were" : ""));
         }
         if (failed) {
@@ -756,8 +890,9 @@ public class PullCommand implements Callable<Integer> {
 
     private static String diffOf(String shown, Change change) {
         String before = (change.before() != null) ? change.before() : "";
-        String header = "--- " + (change.before() != null ? shown : "/dev/null") + "\n+++ " + shown + "\n";
-        String diff = TextDiff.unified(before, change.text(), 3);
+        String header = "--- " + (change.before() != null ? shown : "/dev/null") + "\n+++ "
+                + (change.text() != null ? shown : "/dev/null") + "\n";
+        String diff = TextDiff.unified(before, (change.text() != null) ? change.text() : "", 3);
         if (diff == null) {
             return header + "  (too long to show here; pull without --dry-run and use git diff)\n";
         }

@@ -130,7 +130,8 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
             "overwrite", "it decides whether a plan someone may be reviewing is replaced",
             "revert-server-changes", "it decides whether edits made on the server that the tree has not taken in "
                     + "are undone",
-            "profile", "it picks the server and the files a run works on, which the command should show");
+            "profile", "it picks the server and the files a run works on, which the command should show",
+            "purge", "it decides whether files of the tree are deleted");
 
     /** The key that declares the profile names: {@code profiles = dev, test, prod}. */
     static final String PROFILES_KEY = "profiles";

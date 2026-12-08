@@ -66,6 +66,9 @@ class PullCliTest {
     void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/midpoint/ws/rest/roles", this::handle);
+        // No midgie-state table: the server does not track any tree.
+        server.createContext("/midpoint/ws/rest/lookupTables",
+                exchange -> respond(exchange, 200, objectList(List.of())));
         server.start();
         host = "http://127.0.0.1:" + server.getAddress().getPort() + "/midpoint";
     }
@@ -270,6 +273,33 @@ class PullCliTest {
         assertTrue(Files.exists(tree.resolve("imported/RoleType/Server Role." + OTHER_OID + ".xml")),
                 "prod's folder is not part of dev's tree, so the run is the whole of it: " + stderr);
         assertEquals(prod, Files.readString(prodFile));
+    }
+
+    @Test
+    void purgeDeletesNothingUnlessTheRunMayDeleteFiles(@TempDir Path dir) throws Exception {
+        // The role is gone from the server. Its file goes only on a run over the whole tree, with nothing
+        // uncommitted, against a server that tracks the tree: each of the three is refused here in turn.
+        String original = role(OID, "Pulled Role", "");
+        Path file = write(dir, "tree/roles/a.xml", original);
+        Path tree = dir.resolve("tree");
+
+        assertEquals(2, pull(tree, "--purge"), stderr);
+        assertTrue(stderr.contains("--purge deletes nothing here") && stderr.contains("root"), stderr);
+
+        write(dir, "tree/other/b.xml", role(OTHER_OID, "Other Role", ""));
+        gitCommit(tree);
+        assertEquals(2, pull(tree.resolve("roles"), "--purge"), stderr);
+        assertTrue(stderr.contains("part of the tree"), stderr);
+
+        Files.writeString(tree.resolve("other/b.xml"), role(OTHER_OID, "Other Role", "<description>x</description>"));
+        assertEquals(2, pull(tree, "--purge"), stderr);
+        assertTrue(stderr.contains("uncommitted changes"), stderr);
+
+        gitCommit(tree);
+        assertEquals(2, pull(tree, "--purge"), stderr);
+        assertTrue(stderr.contains("does not track this tree"), stderr);
+
+        assertEquals(original, Files.readString(file));
     }
 
     @Test

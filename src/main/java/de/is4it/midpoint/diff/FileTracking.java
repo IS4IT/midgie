@@ -124,6 +124,15 @@ final class FileTracking {
         return (row != null) ? row.blob() : null;
     }
 
+    /**
+     * The OID a file's row says its object was deployed as, or {@code null} when the row holds none or the file
+     * has no row.
+     */
+    String deployedOid(String path) {
+        FileRow row = files.get(path);
+        return (row != null) ? row.oid() : null;
+    }
+
     /** Whether {@code path} lies inside what this run deploys. */
     boolean inScope(String path) {
         for (String scope : scopes) {

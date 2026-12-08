@@ -38,7 +38,7 @@ Some disagreements stay as they are, and `pull` names them: items the policy mar
 
 **Conflicts.** One disagreement has no right answer: a list where the tree holds entries the server does not, **and** the server holds entries the tree does not, with nothing to pair them — typically a list entry without a natural key that someone edited on the server. Taking the server's entry into the file would be a guess at which one it replaces. `pull` leaves that object's files as they were, says which list it is, and exits 2. Deploy the tree (the file's version wins) or bring the file in line with the server by hand, then pull again.
 
-**An object the server does not hold** is named in a note, and its files stay: `pull` cannot tell an object deleted on the server from one that has not been deployed yet.
+**An object the server does not hold** is named in a note, and its files stay: on its own, `pull` cannot tell an object deleted on the server from one that has not been deployed yet. [`--purge`](#deleting-the-files-of-deleted-objects---purge) can, on a server that tracks the tree.
 
 ## Bringing in what the tree does not hold: `--import`
 
@@ -105,6 +105,25 @@ Some items change on their own: a sequence counts up, a resource caches what its
 ### What a plain pull tells you
 
 Without `--import`, `pull` counts the objects of the run that hold more on the server than the tree declares, and says so in one line; `-v` names the items. Nothing is written for them. Objects the tree has no file for are not looked for at all, so a plain pull reads only the objects it was given.
+
+## Deleting the files of deleted objects: `--purge`
+
+```bash
+midgie pull . --purge --dry-run      # which files would go
+midgie pull . --purge
+```
+
+`--purge` deletes the files of objects that are gone from the server. Deleting files is the one thing `pull` does that loses work if it is wrong, so it runs only when all of this holds, and says which part does not:
+
+- **The run is the whole tree** (another [profile](configuration.md#profiles)'s folders aside). Every file of a deleted object is then in the run, and none is left behind to create half an object on the next deploy.
+- **Nothing is uncommitted** in the tree. `git status` after the pull shows exactly what was deleted, and `git checkout` brings it back.
+- **The server tracks the tree** (`midgie init --create-state`). An object deleted on the server and one you have not deployed yet look the same from here: neither is on the server. The record of what this tree deployed there tells them apart, and **only an object with such a record has its files deleted**. A file you wrote yesterday for a role that does not exist yet stays, with a note. So does everything when you pull from the wrong server by mistake: nothing in the tree was deployed there.
+
+A file without an OID is looked up by name, and a rename on the server looks like a deletion. The record holds the OID the object was deployed as, so `pull` checks by that: a renamed object keeps its file, with a warning naming the new name.
+
+Files of the same object in another profile's folder — another stage's part of it — are not in the run and are not touched: that an object is gone from dev says nothing about prod.
+
+**Deleting travels.** Once the files are gone and committed, the next deploy to another tracked server finds the object [dropped from the tree](removal-detection.md) and removes it there too. That is the point, and the reason to read the commit before pushing it. `--purge` works on the command line only: no config file or profile may set it.
 
 ## Pulling part of a tree, and stages
 
@@ -200,6 +219,7 @@ In a new file, items keep the schema's order and list entries the server's. `git
 |---|---|
 | `--import` | also bring in what no file of the tree declares |
 | `--import-dir DIR` | where `--import` writes new files; `import-dir` in the tree's `.midgie.properties`; default `imported/` in the tree's root |
+| `--purge` | delete the files of objects gone from the server; whole-tree runs on a tracked server only, command line only |
 | `--policy FILE` | its `import` rules choose what `--import` brings in, its `apply=never` items are not pulled |
 | `--profile NAME` | take the folders, the server and every other setting from a [profile](configuration.md#profiles) |
 | `--app NAME` | the deployment's name on the server when it is not the repository's own, as deploy takes it |
