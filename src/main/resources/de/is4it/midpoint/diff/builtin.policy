@@ -32,6 +32,40 @@ ResourceType/*/schema/definition  apply=on-create
 # putting an older value back would make stale shadows count as fresh again.
 ResourceType/*/cacheInvalidationTimestamp  apply=on-create
 
+# capabilities/native: what the connector says it can do, read from it and cached by midPoint. The
+# configured capabilities beside it are configuration and still deploy.
+ResourceType/*/capabilities/native  apply=never
+
+# counter, unusedValues: where a sequence stands. A deploy writing them would hand out numbers twice.
+SequenceType/*/counter  apply=never
+SequenceType/*/unusedValues  apply=never
+
+# The types 'midgie pull --import' looks through for objects the tree has no file for: configuration, as
+# opposed to the data midPoint manages with it (users, shadows, cases, ...) and what belongs to one
+# server (nodes, connectors).
+SystemConfigurationType/*  import=yes
+SecurityPolicyType/*  import=yes
+ValuePolicyType/*  import=yes
+ArchetypeType/*  import=yes
+RoleType/*  import=yes
+ServiceType/*  import=yes
+ObjectTemplateType/*  import=yes
+ObjectCollectionType/*  import=yes
+DashboardType/*  import=yes
+ReportType/*  import=yes
+FunctionLibraryType/*  import=yes
+ResourceType/*  import=yes
+ConnectorHostType/*  import=yes
+LookupTableType/*  import=yes
+MarkType/*  import=yes
+PolicyType/*  import=yes
+MessageTemplateType/*  import=yes
+FormType/*  import=yes
+AccessCertificationDefinitionType/*  import=yes
+SchemaType/*  import=yes
+TaskType/*  import=yes
+SequenceType/*  import=yes
+
 # midgie-state: midgie's own record of what each tree deployed, kept on the server it describes. It is
-# never part of a tree, so pull writes no remainder file for it.
-LookupTableType/midgie-state  remainder=no
+# never part of a tree, so pull does not import it.
+LookupTableType/midgie-state  import=no

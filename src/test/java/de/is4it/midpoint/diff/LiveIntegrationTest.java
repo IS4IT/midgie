@@ -754,74 +754,135 @@ class LiveIntegrationTest {
     }
 
     @Test
-    void pullWritesTheRestOfAnObjectAndDeployingBothKeepsTheServerToIt(@TempDir Path dir) throws Exception {
+    void pullImportBringsInWhatTheTreeLacksOfAnObjectAndKeepsItInLine(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();
 
-        // The tree manages one item of the role; the server holds two more.
+        // The tree declares one item of the role; the server holds two more. A second folder makes the run a
+        // part of the tree, so that pull completes the role and does not go looking for new objects.
         Path tree = Files.createDirectories(dir.resolve("tree"));
         Path roles = Files.createDirectories(tree.resolve("roles"));
         Files.writeString(roles.resolve("a.xml"), splitRole("<subtype>from-a</subtype>"), StandardCharsets.UTF_8);
+        Files.writeString(Files.createDirectories(tree.resolve("users")).resolve("u.xml"), "<user xmlns=\"" + NS
+                + "\" oid=\"" + DEPLOY_USER_OID + "\"><name>it-pull-user</name></user>", StandardCharsets.UTF_8);
         assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
+        commit(tree, "tree");
         Path side = dir.resolve("side.xml");
         Files.writeString(side, splitRole("<subtype>from-a</subtype><description>server side</description>"
                 + "<documentation>live-only</documentation>"), StandardCharsets.UTF_8);
         assertEquals(0, run("deploy", side.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
                 "--no-rollback-plan").exit);
-        Path remainder = tree.resolve("remainder");
-        Path file = remainder.resolve("RoleType/IT Deploy Role." + DEPLOY_ROLE_OID + ".xml");
+        Path imported = tree.resolve("imported");
+        Path file = imported.resolve("RoleType/IT Deploy Role." + DEPLOY_ROLE_OID + ".xml");
 
-        CliResult pulled = run("pull", roles.toString(), "--remainder", remainder.toString(), "--url", HOST, "-u",
-                USER, "-p", PASSWORD);
+        CliResult plain = run("pull", roles.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, plain.exit, plain.out + plain.err);
+        assertFalse(Files.exists(imported), "without --import nothing is added");
+        assertTrue(plain.err.contains("holds more of 1 object(s)"), plain.err);
+
+        CliResult pulled = run("pull", roles.toString(), "--import", "--url", HOST, "-u", USER, "-p", PASSWORD);
         assertEquals(0, pulled.exit, pulled.out + pulled.err);
         String text = Files.readString(file);
         assertTrue(text.contains("server side") && text.contains("live-only"), text);
         assertFalse(text.contains("from-a") || text.contains(" id=\"") || text.contains("_metadata"), text);
+        assertTrue(pulled.err.contains("part of the tree"), pulled.err);
+        commit(tree, "imported");
 
-        CliResult again = run("pull", roles.toString(), "--remainder", remainder.toString(), "--url", HOST, "-u",
-                USER, "-p", PASSWORD);
+        CliResult again = run("pull", roles.toString(), imported.toString(), "--import", "--url", HOST, "-u", USER,
+                "-p", PASSWORD);
         assertEquals(0, again.exit, again.out + again.err);
-        assertEquals(text, Files.readString(file), "a second pull writes the same bytes");
+        assertEquals(text, Files.readString(file), "the tree declares all of it now");
+        CliResult inSync = run("deploy", roles.toString(), imported.toString(), "--scope", "full", "--multivalue",
+                "replace", "--url", HOST, "-u", USER, "-p", PASSWORD, "--dry-run");
+        assertEquals(0, inSync.exit, "the two files are the server's object: " + inSync.out + inSync.err);
 
-        CliResult inSync = run("deploy", tree.toString(), "--remainder", remainder.toString(), "--url", HOST, "-u",
-                USER, "-p", PASSWORD, "--dry-run");
-        assertEquals(0, inSync.exit, "the tree and its remainder are the server's object: " + inSync.out + inSync.err);
-
-        // The server gains an item after the pull. The managed files alone leave it, as present scope does ...
-        Files.writeString(side, splitRole("<costCenter>added later</costCenter>"), StandardCharsets.UTF_8);
+        // The server changes an item the imported file declares, and gains one no file declares.
+        Files.writeString(side, splitRole("<documentation>changed in the GUI</documentation>"
+                + "<costCenter>added later</costCenter>"), StandardCharsets.UTF_8);
         assertEquals(0, run("deploy", side.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
                 "--no-rollback-plan").exit);
-        CliResult managedOnly = run("deploy", roles.toString(), "--remainder", remainder.toString(), "--url", HOST,
-                "-u", USER, "-p", PASSWORD, "--yes", "--no-rollback-plan");
-        assertEquals(0, managedOnly.exit, managedOnly.out + managedOnly.err);
-        assertTrue(client.getObject("roles", DEPLOY_ROLE_OID).contains("added later"), managedOnly.err);
 
-        // ... and the whole tree, remainder included, puts the server back to what the tree holds.
-        CliResult whole = run("deploy", tree.toString(), "--remainder", remainder.toString(), "--url", HOST, "-u",
-                USER, "-p", PASSWORD, "--yes", "--no-rollback-plan");
+        CliResult update = run("pull", roles.toString(), imported.toString(), "--url", HOST, "-u", USER, "-p",
+                PASSWORD);
+        assertEquals(0, update.exit, update.out + update.err);
+        assertEquals(text.replace("live-only", "changed in the GUI"), Files.readString(file),
+                "an imported file is a file like any other: what it declares follows the server");
+        commit(tree, "pulled");
+
+        CliResult more = run("pull", roles.toString(), imported.toString(), "--import", "--url", HOST, "-u", USER,
+                "-p", PASSWORD);
+        assertEquals(0, more.exit, more.out + more.err);
+        String grown = Files.readString(file);
+        assertTrue(grown.contains("    <costCenter>added later</costCenter>\n"), grown);
+        assertEquals(text.replace("live-only", "changed in the GUI"),
+                grown.replace("    <costCenter>added later</costCenter>\n", ""), "one line more, nothing else");
+        commit(tree, "imported more");
+
+        CliResult whole = run("deploy", roles.toString(), imported.toString(), "--scope", "full", "--multivalue",
+                "replace", "--url", HOST, "-u", USER, "-p", PASSWORD, "--dry-run");
         assertEquals(0, whole.exit, whole.out + whole.err);
+        // One folder of the two is part of the object, whatever scope is asked for: nothing the other declares goes.
+        CliResult part = run("deploy", roles.toString(), "--scope", "full", "--url", HOST, "-u", USER, "-p", PASSWORD,
+                "--yes", "--no-rollback-plan");
+        assertEquals(0, part.exit, part.out + part.err);
         String after = client.getObject("roles", DEPLOY_ROLE_OID);
-        assertFalse(after.contains("added later"), after);
-        assertTrue(after.contains("server side") && after.contains("live-only") && after.contains("from-a"), after);
+        assertTrue(after.contains("added later") && after.contains("changed in the GUI") && after.contains("from-a"),
+                after);
 
         deleteDeployObjects();
     }
 
     @Test
-    void pullEditsOnlyTheLinesOfAManagedItemTheServerChanged(@TempDir Path dir) throws Exception {
+    void pullImportOnAnEmptyTreeBringsInTheServersConfiguration(@TempDir Path dir) throws Exception {
+        assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
+        deleteDeployObjects();
+
+        Path tree = Files.createDirectories(dir.resolve("tree"));
+        Files.writeString(tree.resolve("README.md"), "a tree to be\n", StandardCharsets.UTF_8);
+        assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
+        commit(tree, "empty");
+
+        CliResult pulled = run("pull", tree.toString(), "--import", "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, pulled.exit, pulled.out + pulled.err);
+
+        Path imported = tree.resolve("imported");
+        assertTrue(Files.exists(imported.resolve("SystemConfigurationType/SystemConfiguration."
+                + "00000000-0000-0000-0000-000000000001.xml")), pulled.err);
+        assertTrue(Files.isDirectory(imported.resolve("RoleType")) && Files.isDirectory(imported.resolve("ArchetypeType")),
+                pulled.err);
+        for (String data : List.of("UserType", "ShadowType", "NodeType", "ConnectorType")) {
+            assertFalse(Files.exists(imported.resolve(data)), data + " is not configuration: " + pulled.err);
+        }
+        Path tables = imported.resolve("LookupTableType");
+        if (Files.isDirectory(tables)) {
+            try (java.util.stream.Stream<Path> files = Files.list(tables)) {
+                assertTrue(files.noneMatch(table -> table.getFileName().toString().startsWith(SyncState.TABLE_NAME)),
+                        "midgie's own state is never part of a tree");
+            }
+        }
+        commit(tree, "imported");
+
+        // Every file reads back as the server's object: a second pull has nothing to bring in or to change.
+        CliResult again = run("pull", tree.toString(), "--import", "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, again.exit, again.out + again.err);
+        assertTrue(again.err.contains("wrote 0 file(s)"), again.err);
+    }
+
+    @Test
+    void pullEditsOnlyTheLinesOfAnItemTheServerChanged(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();
 
         Path tree = Files.createDirectories(dir.resolve("tree"));
         Path roles = Files.createDirectories(tree.resolve("roles"));
         Path file = roles.resolve("a.xml");
-        String managed = "<!-- kept by hand -->\n" + splitRole("\n    <description>as deployed</description>\n"
+        String curated = "<!-- kept by hand -->\n" + splitRole("\n    <description>as deployed</description>\n"
                 + "    <subtype>kept</subtype>\n") + "\n";
-        Files.writeString(file, managed, StandardCharsets.UTF_8);
+        Files.writeString(file, curated, StandardCharsets.UTF_8);
         assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
         assertEquals(0, run("deploy", roles.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
                 "--no-rollback-plan").exit);
-        commit(tree, "managed");
+        commit(tree, "curated");
 
         // The server changes the item the file declares, and gains one it does not.
         Path side = dir.resolve("side.xml");
@@ -829,18 +890,14 @@ class LiveIntegrationTest {
                 + "<documentation>added in the GUI</documentation>"), StandardCharsets.UTF_8);
         assertEquals(0, run("deploy", side.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
                 "--no-rollback-plan").exit);
-        Path remainder = tree.resolve("remainder");
 
-        CliResult pulled = run("pull", roles.toString(), "--remainder", remainder.toString(), "--url", HOST, "-u",
-                USER, "-p", PASSWORD);
+        CliResult pulled = run("pull", roles.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD);
         assertEquals(0, pulled.exit, pulled.out + pulled.err);
 
-        assertEquals(managed.replace("as deployed", "changed in the GUI"), Files.readString(file),
+        assertEquals(curated.replace("as deployed", "changed in the GUI"), Files.readString(file),
                 "only the changed value, comment and layout as they were");
-        assertTrue(Files.readString(remainder.resolve("RoleType/IT Deploy Role." + DEPLOY_ROLE_OID + ".xml"))
-                .contains("added in the GUI"));
-        CliResult inSync = run("deploy", tree.toString(), "--remainder", remainder.toString(), "--url", HOST, "-u",
-                USER, "-p", PASSWORD, "--dry-run");
+        assertFalse(Files.exists(tree.resolve("imported")), "what the file does not declare is not brought in");
+        CliResult inSync = run("deploy", roles.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--dry-run");
         assertEquals(0, inSync.exit, inSync.out + inSync.err);
 
         deleteDeployObjects();
@@ -859,8 +916,7 @@ class LiveIntegrationTest {
         commit(tree, "managed");
         assertEquals(0, run("deploy", roles.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
                 "--no-rollback-plan").exit);
-        CliResult pulled = run("pull", roles.toString(), "--remainder", tree.resolve("remainder").toString(),
-                "--url", HOST, "-u", USER, "-p", PASSWORD);
+        CliResult pulled = run("pull", roles.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD);
         assertEquals(0, pulled.exit, pulled.out + pulled.err);
 
         // Someone changes the description on the server; the tree is not pulled again.

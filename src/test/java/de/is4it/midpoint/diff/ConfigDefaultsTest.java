@@ -294,19 +294,17 @@ class ConfigDefaultsTest {
     }
 
     @Test
-    void aTreeFileNamesItsRemainderFolderForPullDeployAndDiff(@TempDir Path dir) throws Exception {
-        // Where the remainder lives is the tree's layout, so it belongs in the tree's own file — and it is a path,
+    void aTreeFileNamesTheFolderPullImportsInto(@TempDir Path dir) throws Exception {
+        // Where new files land is the tree's layout, so it belongs in the tree's own file — and it is a path,
         // read from the file's folder like every other one.
         Path repo = Files.createDirectories(dir.resolve("repo"));
-        Path tree = write(repo, ".midgie.properties", "remainder = remainder");
+        Path tree = write(repo, ".midgie.properties", "import-dir = inbox");
 
         ConfigDefaults defaults = ConfigDefaults.load(name -> null,
                 dir.resolve("absent-site").toFile(), dir.resolve("absent-user").toFile(), tree.toFile());
         defaults.validate(Main.commandLine());
 
-        for (String command : List.of("pull", "deploy", "diff")) {
-            assertEquals(repo.resolve("remainder").toString(), value(defaults, command, "--remainder"), command);
-        }
+        assertEquals(repo.resolve("inbox").toString(), value(defaults, "pull", "--import-dir"));
     }
 
     // --- relative paths, which belong to the file they are written in ---

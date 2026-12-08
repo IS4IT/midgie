@@ -30,10 +30,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What {@code pull} leaves out of a remainder file ({@link Exclusions}), how it writes one
- * ({@link RemainderWriter}), and where ({@link RemainderLayout}).
+ * What {@code pull} leaves out of what it brings into the tree ({@link Exclusions}), how it writes one
+ * ({@link ImportWriter}), and where ({@link ImportLayout}).
  */
-class RemainderTest {
+class ImportFilesTest {
 
     private static final String NS = "http://midpoint.evolveum.com/xml/ns/public/common/common-3";
     private static final String OID = "77777777-0000-0000-0000-00000000bbbb";
@@ -95,21 +95,21 @@ class RemainderTest {
         PrismObject<? extends Objectable> stripped = Exclusions.strip(live, ApplyRules.none()).object();
 
         assertNotNull(stripped.findItem(ItemPath.create("activity", "work", "cleanup")));
-        String text = new RemainderWriter(prismContext).text(stripped);
+        String text = new ImportWriter(prismContext).text(stripped);
         assertTrue(text.contains("<cleanup/>"), text);
     }
 
-    // --- RemainderWriter ---
+    // --- ImportWriter ---
 
     @Test
     void theTextIsStableAndReadsBackAsTheObject() throws Exception {
         PrismObject<? extends Objectable> object = prismContext.parseObject(sysconfig(
                 "<logging><rootLoggerLevel>INFO</rootLoggerLevel></logging>"));
-        RemainderWriter writer = new RemainderWriter(prismContext);
+        ImportWriter writer = new ImportWriter(prismContext);
 
         String text = writer.text(object);
 
-        assertTrue(text.startsWith(RemainderWriter.HEADER), text);
+        assertTrue(text.startsWith(ImportWriter.HEADER), text);
         assertFalse(text.contains(PlanStore.GENERATED_MARKER), "discovery would skip the file: " + text);
         assertTrue(text.endsWith("</systemConfiguration>\n") && !text.contains("\r"), text);
         assertEquals(text, writer.text(prismContext.parseObject(text)), "a second pull writes the same bytes");
@@ -120,45 +120,43 @@ class RemainderTest {
         PrismObject<? extends Objectable> object = prismContext.parseObject(sysconfig(""));
         object.setElementName(new QName("http://midpoint.evolveum.com/xml/ns/public/common/api-types-3", "object"));
 
-        String text = new RemainderWriter(prismContext).text(object);
+        String text = new ImportWriter(prismContext).text(object);
 
         assertTrue(text.contains("<systemConfiguration"), text);
         assertFalse(text.contains("xsi:type"), text);
     }
 
-    // --- RemainderLayout ---
+    // --- ImportLayout ---
 
     @Test
     void oneFolderPerTypeAndOneFilePerObject(@TempDir Path dir) {
-        RemainderLayout layout = new RemainderLayout(dir.toFile());
+        ImportLayout layout = new ImportLayout(dir.toFile());
 
         File file = layout.fileFor("RoleType", "Super User", OID);
 
         assertEquals(dir.resolve("RoleType").resolve("Super User." + OID + ".xml").toFile(), file);
-        assertEquals(OID, RemainderLayout.oidOf(file));
-        assertTrue(layout.contains(file));
-        assertFalse(layout.contains(dir.resolveSibling("elsewhere.xml").toFile()));
+        assertEquals(OID, ImportLayout.oidOf(file));
     }
 
     @Test
     void aNameIsMadeSafeForEveryFileSystem() {
-        assertEquals("ou=people_dc=example", RemainderLayout.safeName("ou=people/dc=example"));
-        assertEquals("Simulation report_ Results", RemainderLayout.safeName("Simulation report: Results"));
-        assertEquals("a_b_c", RemainderLayout.safeName("a\\b\tc"));
-        assertEquals("trailing", RemainderLayout.safeName("trailing. "));
-        assertEquals("_.hidden", RemainderLayout.safeName(".hidden"));
-        assertEquals("_", RemainderLayout.safeName(""));
-        assertEquals("é", RemainderLayout.safeName("é"), "NFC, as git sees it on every platform");
-        assertEquals(80, RemainderLayout.safeName("x".repeat(200)).length());
+        assertEquals("ou=people_dc=example", ImportLayout.safeName("ou=people/dc=example"));
+        assertEquals("Simulation report_ Results", ImportLayout.safeName("Simulation report: Results"));
+        assertEquals("a_b_c", ImportLayout.safeName("a\\b\tc"));
+        assertEquals("trailing", ImportLayout.safeName("trailing. "));
+        assertEquals("_.hidden", ImportLayout.safeName(".hidden"));
+        assertEquals("_", ImportLayout.safeName(""));
+        assertEquals("é", ImportLayout.safeName("é"), "NFC, as git sees it on every platform");
+        assertEquals(80, ImportLayout.safeName("x".repeat(200)).length());
     }
 
     @Test
     void existingFilesAreFoundByOidWhateverTheirName(@TempDir Path dir) throws Exception {
         Path roles = Files.createDirectories(dir.resolve("RoleType"));
         Files.writeString(roles.resolve("Old Name." + OID + ".xml"), "<role/>");
-        Files.writeString(roles.resolve("README.md"), "not a remainder file");
+        Files.writeString(roles.resolve("README.md"), "not an imported file");
 
-        Map<String, File> existing = new RemainderLayout(dir.toFile()).existing();
+        Map<String, File> existing = new ImportLayout(dir.toFile()).existing();
 
         assertEquals(Map.of(OID, roles.resolve("Old Name." + OID + ".xml").toFile()), existing);
     }

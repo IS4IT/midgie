@@ -1790,11 +1790,6 @@ public final class DiffEngine {
             return globalMerge;
         }
 
-        /** This strategy with {@code merge} as the default for containers no rule names; the rules stay. */
-        MultiValueStrategy withGlobalMerge(boolean merge) {
-            return new MultiValueStrategy(merge, rules, identityPrefixes);
-        }
-
         List<PathRule> pathRules() {
             return rules;
         }

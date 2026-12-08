@@ -282,7 +282,7 @@ class PolicyTest {
     void theBuiltInRulesApplyWithoutAFile() throws Exception {
         Policy policy = Policy.effective(null);
 
-        assertEquals(10, policy.builtInCount());
+        assertEquals(35, policy.builtInCount());
         assertEquals(0, policy.ruleCount(), "no file, so no file rules");
         ApplyRules apply = policy.resolveFor("TaskType", "Recompute", OID, baseline()).apply;
         assertEquals(ApplyRules.Mode.ON_CREATE, apply.modeOf("executionState"));
@@ -304,7 +304,7 @@ class PolicyTest {
         assertEquals(ApplyRules.Mode.ALWAYS,
                 policy.resolveFor("TaskType", "Recompute", OID, baseline()).apply.modeOf("executionState"));
         assertEquals(1, policy.ruleCount());
-        assertEquals(10, policy.builtInCount(), "the file extends the built-ins rather than replacing them");
+        assertEquals(35, policy.builtInCount(), "the file extends the built-ins rather than replacing them");
         assertEquals(ApplyRules.Mode.ON_CREATE,
                 policy.resolveFor("TaskType", "Recompute", OID, baseline()).apply.modeOf("schedulingState"),
                 "a built-in the file does not name still applies");
@@ -366,12 +366,12 @@ class PolicyTest {
         // policy line used to report each built-in twice: once as the file's own rule, once as a built-in.
         Policy seeded = effective(dir, Policy.builtInText());
         assertEquals(0, seeded.ruleCount(), "the seeded file adds nothing to the built-ins");
-        assertEquals(10, seeded.builtInCount());
+        assertEquals(35, seeded.builtInCount());
 
         Policy edited = effective(dir, Policy.builtInText(), "RoleType/*  scope=present",
                 "TaskType/*/executionState  apply=always");
         assertEquals(2, edited.ruleCount(), "a new rule and an override of a built-in are the file's own");
-        assertEquals(10, edited.builtInCount());
+        assertEquals(35, edited.builtInCount());
     }
 
     @Test
@@ -478,16 +478,16 @@ class PolicyTest {
         assertThrows(IOException.class, () -> load(dir, "RoleType/Manager smart-refs=maybe"));
     }
 
-    // --- remainder ---
+    // --- import ---
 
     @Test
-    void remainderSaysWhichObjectsPullWritesAFileFor(@TempDir Path dir) throws Exception {
-        Policy policy = effective(dir, "RoleType/*  remainder=yes", "RoleType/Temp  remainder=no");
+    void importSaysWhichObjectsPullBringsIn(@TempDir Path dir) throws Exception {
+        Policy policy = effective(dir, "RoleType/*  import=yes", "RoleType/Temp  import=no");
 
-        assertEquals(Boolean.TRUE, policy.remainderFor("RoleType", "Manager", OID));
-        assertEquals(Boolean.FALSE, policy.remainderFor("RoleType", "Temp", OID), "the more specific rule wins");
-        assertNull(policy.remainderFor("OrgType", "Root", OID), "no rule: the caller decides");
-        assertEquals(Boolean.FALSE, policy.remainderFor("LookupTableType", SyncState.TABLE_NAME, OID),
+        assertEquals(Boolean.TRUE, policy.importFor("RoleType", "Manager", OID));
+        assertEquals(Boolean.FALSE, policy.importFor("RoleType", "Temp", OID), "the more specific rule wins");
+        assertNull(policy.importFor("OrgType", "Root", OID), "no rule: the caller decides");
+        assertEquals(Boolean.FALSE, policy.importFor("LookupTableType", SyncState.TABLE_NAME, OID),
                 "midgie's own state is never part of a tree");
     }
 
@@ -495,35 +495,28 @@ class PolicyTest {
     void pullListsTheTypesAYesRuleReaches(@TempDir Path dir) throws Exception {
         List<String> types = List.of("OrgType", "RoleType", "ShadowType", "UserType");
 
-        assertEquals(List.of("RoleType"), effective(dir, "RoleType/*  remainder=yes").remainderTypes(types));
-        assertEquals(List.of("OrgType", "RoleType"), effective(dir, "*/*  remainder=yes",
-                "ShadowType/*  remainder=no", "UserType/*  remainder=no").remainderTypes(types),
+        assertEquals(List.of("RoleType"), effective(dir, "RoleType/*  import=yes").importTypes(types));
+        assertEquals(List.of("OrgType", "RoleType"), effective(dir, "*/*  import=yes",
+                "ShadowType/*  import=no", "UserType/*  import=no").importTypes(types),
                 "a type every one of whose objects a more specific rule excludes is not listed at all");
-        assertEquals(List.of("RoleType"), effective(dir, "RoleType/*  remainder=no",
-                "RoleType/Manager  remainder=yes").remainderTypes(types),
+        assertEquals(List.of("RoleType"), effective(dir, "RoleType/*  import=no",
+                "RoleType/Manager  import=yes").importTypes(types),
                 "one object of the type is enough to list it");
-        assertEquals(List.of(), effective(dir, "oid:" + OID + "  remainder=yes").remainderTypes(types),
-                "an OID names no type to list");
+        assertEquals(List.of(), effective(dir, "RoleType/*  import=no", "oid:" + OID + "  import=yes")
+                .importTypes(types), "an OID names no type to list, and the built-in line for roles is overridden");
+        assertEquals(List.of("RoleType"), effective(dir, "OrgType/*  scope=full").importTypes(types),
+                "configuration types are listed without a line in the file");
     }
 
     @Test
-    void remainderIsAnObjectKnobOnlyPullReads(@TempDir Path dir) throws Exception {
-        assertThrows(IOException.class, () -> load(dir, "RoleType/*/description  remainder=yes"));
-        assertThrows(IOException.class, () -> load(dir, "RoleType/*  remainder=sometimes"));
+    void importIsAnObjectKnobOnlyPullReads(@TempDir Path dir) throws Exception {
+        assertThrows(IOException.class, () -> load(dir, "RoleType/*/description  import=yes"));
+        assertThrows(IOException.class, () -> load(dir, "RoleType/*  import=sometimes"));
 
-        Policy policy = effective(dir, "OrgType/*  remainder=yes");
+        Policy policy = effective(dir, "OrgType/*  import=yes");
         policy.resolveFor("RoleType", "Manager", OID, baseline());
         assertTrue(policy.unmatchedRules().isEmpty(),
                 "deploy offers no object to a pull-only rule, which says nothing about a typo: "
                         + policy.unmatchedRules());
-    }
-
-    @Test
-    void declaresSaysWhetherTheFileNamesAKnobForTheObject(@TempDir Path dir) throws Exception {
-        Policy policy = effective(dir, "RoleType/Manager  scope=present");
-
-        assertTrue(policy.declares("scope", "RoleType", "Manager", OID));
-        assertFalse(policy.declares("scope", "RoleType", "Other", OID));
-        assertFalse(policy.declares("multivalue", "RoleType", "Manager", OID));
     }
 }

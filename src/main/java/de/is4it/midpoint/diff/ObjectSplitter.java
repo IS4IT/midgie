@@ -24,9 +24,10 @@ import com.evolveum.midpoint.xml.ns._public.common.common_3.ObjectType;
 import com.evolveum.prism.xml.ns._public.types_3.PolyStringType;
 
 /**
- * Splits a live object into the part the tree's managed files declare and the rest — the <b>remainder</b>
- * {@code pull} writes. It is the inverse of {@link FragmentUnion}: combining the managed files with the
- * remainder gives the live object back, so a deploy of both under {@code --scope full} has nothing to change.
+ * Splits a live object into the part the tree's files declare and the rest — the <b>remainder</b>, which is
+ * what {@code pull --import} brings into the tree. It is the inverse of {@link FragmentUnion}: combining the
+ * files with the remainder gives the live object back, so a deploy of both under {@code --scope full} has
+ * nothing to change. "Managed" below means declared by a file of the tree, whichever file that is.
  *
  * <p>An item no managed file declares goes to the remainder whole. Where a managed file declares an item, the
  * remainder holds only what the file leaves out:

@@ -21,8 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code pull} bringing a managed file in line with the server: the items it declares take the server's values,
- * and every other character of the file stays where it was. Each case is the whole file before and after.
+ * {@code pull} bringing a file in line with the server: the items it declares take the server's values, and
+ * every other character of the file stays where it was — and {@code --import} adding to a file what it lacks.
+ * Each case is the whole file before and after.
  */
 class ManagedFileEditorTest {
 
@@ -120,7 +121,7 @@ class ManagedFileEditorTest {
                     <inducement>
                         <targetRef oid="11111111-0000-0000-0000-000000000002" type="RoleType"/>
                     </inducement>
-                """, ""), edited, "the server's other entry goes to the remainder, not into this file");
+                """, ""), edited, "the server's other entry is not added: only --import brings in what the file lacks");
     }
 
     @Test
@@ -218,6 +219,114 @@ class ManagedFileEditorTest {
         assertTrue(refused.getMessage().contains("ISO-8859-1"), refused.getMessage());
     }
 
+    // --- adding what the file lacks (pull --import) ---
+
+    @Test
+    void whatTheFileLacksIsAddedWhereItBelongs() throws Exception {
+        String file = """
+                <role xmlns="%s" oid="%s">
+                    <name>Help Desk</name>
+                    <!-- kept -->
+                    <subtype>first</subtype>
+                    <inducement>
+                        <targetRef oid="11111111-0000-0000-0000-000000000001" type="RoleType"/>
+                    </inducement>
+                </role>
+                """.formatted(NS, OID);
+
+        String edited = add(file, role("<description>Leipzig office</description><subtype>second</subtype>"
+                + "<requestable>true</requestable>"));
+
+        assertEquals("""
+                <role xmlns="%s" oid="%s">
+                    <name>Help Desk</name>
+                    <description>Leipzig office</description>
+                    <!-- kept -->
+                    <subtype>first</subtype>
+                    <subtype>second</subtype>
+                    <inducement>
+                        <targetRef oid="11111111-0000-0000-0000-000000000001" type="RoleType"/>
+                    </inducement>
+                    <requestable>true</requestable>
+                </role>
+                """.formatted(NS, OID), edited,
+                "before what the schema orders after it, after the last of its own name, else at the end");
+    }
+
+    @Test
+    void whatAContainerOfTheFileLacksIsAddedInsideIt() throws Exception {
+        String file = """
+                <systemConfiguration xmlns="%s" oid="00000000-0000-0000-0000-000000000001">
+                \t<name>SystemConfiguration</name>
+                \t<logging>
+                \t\t<classLogger>
+                \t\t\t<level>DEBUG</level>
+                \t\t\t<package>org.example.one</package>
+                \t\t</classLogger>
+                \t</logging>
+                \t<cleanupPolicy/>
+                </systemConfiguration>
+                """.formatted(NS);
+
+        String edited = add(file, """
+                <systemConfiguration xmlns="%s" oid="00000000-0000-0000-0000-000000000001">
+                    <name>SystemConfiguration</name>
+                    <logging>
+                        <classLogger><package>org.example.one</package><appender>A</appender></classLogger>
+                        <classLogger><level>INFO</level><package>org.example.two</package></classLogger>
+                    </logging>
+                    <cleanupPolicy><auditRecords><maxAge>P3M</maxAge></auditRecords></cleanupPolicy>
+                </systemConfiguration>
+                """.formatted(NS));
+
+        assertEquals("""
+                <systemConfiguration xmlns="%s" oid="00000000-0000-0000-0000-000000000001">
+                \t<name>SystemConfiguration</name>
+                \t<logging>
+                \t\t<classLogger>
+                \t\t\t<level>DEBUG</level>
+                \t\t\t<appender>A</appender>
+                \t\t\t<package>org.example.one</package>
+                \t\t</classLogger>
+                \t\t<classLogger>
+                \t\t\t<level>INFO</level>
+                \t\t\t<package>org.example.two</package>
+                \t\t</classLogger>
+                \t</logging>
+                \t<cleanupPolicy>
+                \t\t<auditRecords>
+                \t\t\t<maxAge>P3M</maxAge>
+                \t\t</auditRecords>
+                \t</cleanupPolicy>
+                </systemConfiguration>
+                """.formatted(NS), edited, "the entry of the same package takes the appender; the other is new");
+    }
+
+    @Test
+    void addingKeepsLineEndingsAndAFileOnOneLineOnOneLine() throws Exception {
+        String file = "\uFEFF<role xmlns=\"" + NS + "\" oid=\"" + OID + "\">\r\n"
+                + "    <name>Help Desk</name>\r\n"
+                + "</role>\r\n";
+
+        assertEquals("\uFEFF<role xmlns=\"" + NS + "\" oid=\"" + OID + "\">\r\n"
+                + "    <name>Help Desk</name>\r\n"
+                + "    <description>Leipzig office</description>\r\n"
+                + "</role>\r\n", add(file, role("<description>Leipzig office</description>")));
+
+        assertEquals(role("<description>Leipzig office</description>"),
+                add(role(""), role("<description>Leipzig office</description>")));
+    }
+
+    @Test
+    void aValueTheFileDeclaresDifferentlyIsNotAddedBesideIt() throws Exception {
+        String file = role("<description>Berlin office</description>");
+
+        ManagedFileEditor.Refused refused = assertThrows(ManagedFileEditor.Refused.class,
+                () -> add(file, role("<description>Leipzig office</description>")));
+
+        assertTrue(refused.getMessage().contains("description"), refused.getMessage());
+    }
+
     // --- helpers ---
 
     /** The file as pull leaves it, given the server's object. */
@@ -229,6 +338,13 @@ class ManagedFileEditorTest {
         List<ManagedProjection.Edit> edits = ManagedProjection.edits(parsed, server,
                 new ManagedProjection.Skip(ApplyRules.none(), Set.of()));
         return new ManagedFileEditor(prismContext).edit(file, parsed, edits).text();
+    }
+
+    /** The file with what {@code missing} declares beyond it added, as {@code pull --import} leaves it. */
+    private static String add(String file, String missing) throws Exception {
+        String body = file.startsWith("\uFEFF") ? file.substring(1) : file;
+        return new ManagedFileEditor(prismContext)
+                .insert(file, prismContext.parseObject(body), prismContext.parseObject(missing)).text();
     }
 
     private static String role(String body) {

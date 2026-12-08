@@ -175,11 +175,6 @@ public class DeployCommand implements Callable<Integer> {
                     + "--scope full needs.")
     List<String> stages;
 
-    @Option(names = "--remainder", paramLabel = "DIR",
-            description = "The folder 'midgie pull' writes the rest of each object to. An object deployed with "
-                    + "its remainder file and all its other files gets --scope full unless a scope is set.")
-    File remainder;
-
     @Option(names = "--revert-server-changes",
             description = "Deploy an object even where the change undoes an edit made on the server that the tree "
                     + "has never seen. On a server the tree is pulled from, such an object is otherwise refused.")
@@ -273,9 +268,6 @@ public class DeployCommand implements Callable<Integer> {
     private final Map<DeployObject, List<RemovalDetector.Removal>> removalsByUnit = new IdentityHashMap<>();
     /** Per object, the files of the tree that describe it but are not in this run (see {@link TreeIndex}). */
     private final Map<DeployObject, List<File>> filesOutsideRun = new IdentityHashMap<>();
-
-    /** Whether {@code --multivalue} was left on {@code auto}, before the run settled it to merge or replace. */
-    private boolean multiValueAuto;
 
     /** The tracking that tells a change of the tree's from an edit on the server; {@code null} when there is none. */
     private Tracking serverEditTracking;
@@ -443,7 +435,6 @@ public class DeployCommand implements Callable<Integer> {
         if (globalStrategy == null) {
             return EXIT_ERROR;
         }
-        multiValueAuto = globalStrategy.multiValueAuto;
 
         try {
             if (applyPlanDir != null) {
@@ -1291,50 +1282,14 @@ public class DeployCommand implements Callable<Integer> {
         if (resolved.scope == DiffEngine.Scope.FULL && filesOutsideRun.containsKey(unit)) {
             return resolved.withScope(DiffEngine.Scope.PRESENT);
         }
-        if (resolved.scope == DiffEngine.Scope.FULL && hasRemainderFile(unit) && multiValueAuto
-                && !(policy != null && policy.declares("multivalue", unit.typeName(), unit.name(), unit.oid()))) {
-            // The remainder lists every value the server held at the last pull, so a value it lacks was added on
-            // the server since; merge would keep it, and the tree would no longer describe the whole object.
-            return resolved.withMultiValue(resolved.multiValue.withGlobalMerge(false));
-        }
         return resolved;
     }
 
-    /**
-     * As {@link #strategyFor}, before the completeness check: what the flags and the policy ask for — and full
-     * scope for an object deployed with its remainder file when neither says which scope.
-     */
+    /** As {@link #strategyFor}, before the completeness check: what the flags and the policy ask for. */
     private StrategyOptions.Resolved requestedStrategyFor(DeployObject unit) {
-        StrategyOptions.Resolved resolved = (policy != null)
+        return (policy != null)
                 ? policy.resolveFor(unit.typeName(), unit.name(), unit.oid(), globalStrategy)
                 : globalStrategy;
-        if (resolved.scope == DiffEngine.Scope.PRESENT && hasRemainderFile(unit) && !scopeStated(unit)) {
-            return resolved.withScope(DiffEngine.Scope.FULL);
-        }
-        return resolved;
-    }
-
-    /**
-     * Whether one of the object's files is a remainder file. The remainder is everything of the object no other
-     * file declares, so with it the run holds the whole object, and full scope is what keeps the server to it.
-     */
-    private boolean hasRemainderFile(DeployObject unit) {
-        if (remainder == null) {
-            return false;
-        }
-        RemainderLayout layout = new RemainderLayout(remainder);
-        for (File file : unit.sourceFiles()) {
-            if (layout.contains(file)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether the flags, a config file or the policy name a scope for this object. */
-    private boolean scopeStated(DeployObject unit) {
-        return strategyOptions.scopeGiven()
-                || (policy != null && policy.declares("scope", unit.typeName(), unit.name(), unit.oid()));
     }
 
     /**

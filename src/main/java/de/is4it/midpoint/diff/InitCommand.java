@@ -663,8 +663,9 @@ public class InitCommand implements Callable<Integer> {
         examples.add(new String[] {"apply=never", "Leave an item to the server entirely: never written, changed "
                 + "or removed — the exception to an object owned under scope=full, such as log levels raised "
                 + "while troubleshooting.", "SystemConfigurationType/*/logging  apply=never"});
-        examples.add(new String[] {"remainder=yes", "Have 'midgie pull' write every object of a type into the "
-                + "remainder folder, including the ones no file of the tree declares.", "RoleType/*  remainder=yes"});
+        examples.add(new String[] {"import=no", "Keep 'midgie pull --import' from filling an object up: it "
+                + "stays the part of it the tree declares, and no file is written for one the tree does not "
+                + "have.", "SystemConfigurationType/*  import=no"});
         examples.add(new String[] {"smart-refs=verify", "Check references written as filters by running the filter "
                 + "on the server, instead of trusting the OID midPoint resolved.", "RoleType/*  smart-refs=verify"});
         examples.add(new String[] {"allow-inplace-merge=true", "Address an object by OID, whatever its name — here "
@@ -696,8 +697,9 @@ public class InitCommand implements Callable<Integer> {
                 .append("# shows the whole policy in effect; deleting one changes nothing. An apply=on-create\n")
                 .append("# item is written when its object is created and never touched again — not patched, not\n")
                 .append("# deleted under --scope full, not removed when it drops out of the file; an apply=never\n")
-                .append("# item is not even written on create, nor pulled. A remainder=no object gets no file\n")
-                .append("# from 'midgie pull'. To change one, write the same selector with\n")
+                .append("# item is not even written on create, nor pulled. import=yes names the types 'midgie\n")
+                .append("# pull --import' looks through for objects the tree has no file for, and import=no\n")
+                .append("# keeps an object out of it. To change one, write the same selector with\n")
                 .append("# another value ABOVE this block (lines in the block are rewritten by the next\n")
                 .append("# 'init --write-policy'). For every task, on every deploy:\n")
                 .append("#   TaskType/*/executionState  apply=always\n")

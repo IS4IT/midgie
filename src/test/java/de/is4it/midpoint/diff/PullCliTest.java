@@ -39,7 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code midgie pull} against a stub server: what lands in the remainder folder, and what does not.
+ * {@code midgie pull} against a stub server: what it changes in the tree's files, and what {@code --import}
+ * adds to the tree.
  */
 class PullCliTest {
 
@@ -76,136 +77,202 @@ class PullCliTest {
     }
 
     @Test
-    void theRemainderHoldsWhatTheTreeDoesNotDeclare(@TempDir Path dir) throws Exception {
-        roles.put(OID, role(OID, "Pulled Role", "<description>managed</description>"
-                + "<documentation>live only</documentation><subtype>x</subtype>"));
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>managed</description>"));
-        Path remainder = dir.resolve("remainder");
+    void aPlainPullCreatesNothingAndSaysWhatImportWouldBring(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>server only</documentation>"));
+        String original = role(OID, "Pulled Role", "<description>curated</description>");
+        Path file = write(dir, "tree/roles/a.xml", original);
 
-        assertEquals(0, pull(managed.getParent(), remainder), stderr);
+        assertEquals(0, pull(dir.resolve("tree")), stderr);
 
-        Path file = remainder.resolve("RoleType/Pulled Role." + OID + ".xml");
+        assertEquals(original, Files.readString(file));
+        assertEquals(List.of("roles"), names(dir.resolve("tree")), "no file is created");
+        assertTrue(stderr.contains("holds more of 1 object(s)") && stderr.contains("--import"), stderr);
+        assertTrue(stderr.contains("wrote 0 file(s); 1 object(s) unchanged"), stderr);
+    }
+
+    @Test
+    void importWritesWhatNoFileDeclaresIntoTheObjectsOwnFile(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>server only</documentation><subtype>x</subtype>"));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>curated</description>"))
+                .getParent().getParent();
+        Path imported = tree.resolve("imported");
+
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString()), stderr);
+
+        Path file = imported.resolve("RoleType/Pulled Role." + OID + ".xml");
         String text = Files.readString(file);
-        assertTrue(text.contains("<documentation>live only</documentation>") && text.contains("<subtype>x</subtype>"),
+        assertTrue(text.contains("<documentation>server only</documentation>") && text.contains("<subtype>x</subtype>"),
                 text);
-        assertFalse(text.contains("managed"), "the tree's own file declares it: " + text);
-        assertTrue(stderr.contains("added") && stderr.contains("wrote 1 file(s)"), stderr);
+        assertFalse(text.contains("curated"), "the tree's own file declares it: " + text);
+        assertTrue(stderr.contains("added") && stderr.contains("wrote 1 file(s), 1 of them new"), stderr);
 
-        assertEquals(0, pull(managed.getParent(), remainder), stderr);
-        assertEquals(text, Files.readString(file), "a second pull writes the same bytes");
-        assertTrue(stderr.contains("1 object(s) unchanged"), stderr);
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString()), stderr);
+        assertEquals(text, Files.readString(file), "the tree declares all of it now");
+        assertTrue(stderr.contains("wrote 0 file(s); 1 object(s) unchanged"), stderr);
     }
 
     @Test
     void aDryRunShowsTheChangeWritesNothingAndExitsOne(@TempDir Path dir) throws Exception {
-        roles.put(OID, role(OID, "Pulled Role", "<documentation>live only</documentation>"));
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", ""));
-        Path remainder = dir.resolve("remainder");
+        roles.put(OID, role(OID, "Pulled Role", "<documentation>server only</documentation>"));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "")).getParent().getParent();
+        Path imported = dir.resolve("imported");
 
-        assertEquals(1, pull(managed.getParent(), remainder, "--dry-run"), stderr);
+        assertEquals(1, pull(tree, "--import", "--import-dir", imported.toString(), "--dry-run"), stderr);
 
-        assertFalse(Files.exists(remainder), "nothing is written");
+        assertFalse(Files.exists(imported), "nothing is written");
         assertTrue(stdout.contains("RoleType/Pulled Role." + OID + ".xml\n") && stdout.contains("+++ ")
-                && stdout.contains("live only"), stdout);
+                && stdout.contains("server only"), stdout);
         assertTrue(stderr.contains("would add"), stderr);
     }
 
     @Test
-    void aYesRuleTakesInObjectsNoFileDeclaresAndTheirFileGoesWithThem(@TempDir Path dir) throws Exception {
+    void anObjectTheTreeHasNoFileForIsImportedAndStaysWhenItGoesFromTheServer(@TempDir Path dir) throws Exception {
         roles.put(OID, role(OID, "Pulled Role", ""));
-        roles.put(OTHER_OID, role(OTHER_OID, "Unmanaged Role", "<description>server only</description>"));
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", ""));
-        Path policy = write(dir, "midgie.policy", "RoleType/*  remainder=yes\n");
-        Path remainder = dir.resolve("remainder");
+        roles.put(OTHER_OID, role(OTHER_OID, "Server Role", "<description>server only</description>"));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "")).getParent().getParent();
+        Path imported = tree.resolve("imported");
 
-        assertEquals(0, pull(managed.getParent(), remainder, "--policy", policy.toString()), stderr);
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString()), stderr);
 
-        Path other = remainder.resolve("RoleType/Unmanaged Role." + OTHER_OID + ".xml");
+        Path other = imported.resolve("RoleType/Server Role." + OTHER_OID + ".xml");
         assertTrue(Files.readString(other).contains("server only"));
-        assertFalse(Files.exists(remainder.resolve("RoleType/Pulled Role." + OID + ".xml")),
-                "the tree's file declares all there is of the managed role");
+        assertTrue(stderr.contains("not in the tree yet"), stderr);
+        assertFalse(Files.exists(imported.resolve("RoleType/Pulled Role." + OID + ".xml")),
+                "the tree's file declares all there is of that role");
 
         roles.remove(OTHER_OID);
-        assertEquals(0, pull(managed.getParent(), remainder, "--policy", policy.toString()), stderr);
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString()), stderr);
 
-        assertFalse(Files.exists(other), "gone from the server, so gone from the tree");
-        assertTrue(stderr.contains("removed") && stderr.contains("gone from the server"), stderr);
+        assertTrue(Files.exists(other), "deleted there, or not deployed yet: pull cannot tell, and keeps the file");
+        assertTrue(stderr.contains("Server Role") && stderr.contains("is not on the server"), stderr);
     }
 
     @Test
-    void aTypeTheServerDoesNotServeIsSkippedAndItsFilesStay(@TempDir Path dir) throws Exception {
-        // The bundled schema knows types an older midPoint does not serve; here every type but RoleType answers 404.
-        roles.put(OTHER_OID, role(OTHER_OID, "Unmanaged Role", "<description>server only</description>"));
-        Path tree = Files.createDirectories(dir.resolve("tree"));
-        Path policy = write(dir, "midgie.policy", "*/*  remainder=yes\n");
-        Path remainder = dir.resolve("remainder");
-        Path orgFile = write(dir, "remainder/OrgType/Head Office.cccccccc-0000-0000-0f00-00000000b001.xml", "<org/>");
+    void aSecondImportAddsToTheFileThatIsThere(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>server only</documentation>"));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>curated</description>"))
+                .getParent().getParent();
+        gitCommit(tree);
+        assertEquals(0, pull(tree, "--import"), stderr);
+        Path file = tree.resolve("imported/RoleType/Pulled Role." + OID + ".xml");
+        String first = Files.readString(file);
+        gitCommit(tree);
 
-        assertEquals(0, pull(tree, remainder, "--policy", policy.toString()), stderr);
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>server only</documentation><subtype>x</subtype>" + inducement("new on the server")));
+        assertEquals(0, pull(tree, "--import"), stderr);
 
-        assertTrue(Files.exists(remainder.resolve("RoleType/Unmanaged Role." + OTHER_OID + ".xml")), stderr);
-        assertTrue(stderr.contains("does not serve OrgType"), stderr);
-        assertTrue(Files.exists(orgFile), "a type that was not listed has nothing gone from the server");
+        String second = Files.readString(file);
+        assertTrue(second.contains("    <subtype>x</subtype>\n") && second.contains("new on the server"), second);
+        assertEquals(first, second.replaceAll("(?s)    <subtype>.*</inducement>\n", ""),
+                "what the file held stays as it was");
+        assertTrue(stderr.contains("updated") && stderr.contains("added subtype, inducement"), stderr);
+        assertEquals(List.of("a.xml"), names(tree.resolve("roles")));
     }
 
     @Test
-    void aRenameOnTheServerRenamesTheFile(@TempDir Path dir) throws Exception {
-        roles.put(OTHER_OID, role(OTHER_OID, "Old Name", "<description>d</description>"));
-        Path tree = Files.createDirectories(dir.resolve("tree"));
-        Path policy = write(dir, "midgie.policy", "RoleType/*  remainder=yes\n");
-        Path remainder = dir.resolve("remainder");
-        assertEquals(0, pull(tree, remainder, "--policy", policy.toString()), stderr);
+    void aMovedImportFileIsUpdatedWhereItLiesAndWhatIsNewGoesToAFreshOne(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>server only</documentation>"));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>curated</description>"))
+                .getParent().getParent();
+        gitCommit(tree);
+        assertEquals(0, pull(tree, "--import"), stderr);
+        Path file = tree.resolve("imported/RoleType/Pulled Role." + OID + ".xml");
+        Path moved = tree.resolve("roles/a-more.xml");
+        Files.move(file, moved);
+        gitCommit(tree);
 
-        roles.put(OTHER_OID, role(OTHER_OID, "New Name", "<description>d</description>"));
-        assertEquals(0, pull(tree, remainder, "--policy", policy.toString()), stderr);
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>changed since</documentation><subtype>x</subtype>"));
+        assertEquals(0, pull(tree, "--import"), stderr);
 
-        assertFalse(Files.exists(remainder.resolve("RoleType/Old Name." + OTHER_OID + ".xml")));
-        assertTrue(Files.readString(remainder.resolve("RoleType/New Name." + OTHER_OID + ".xml"))
-                .contains("<name>New Name</name>"));
+        assertTrue(Files.readString(moved).contains("<documentation>changed since</documentation>"));
+        assertFalse(Files.readString(moved).contains("subtype"), "a file takes no new items once it has moved");
+        String fresh = Files.readString(file);
+        assertTrue(fresh.contains("<subtype>x</subtype>") && !fresh.contains("documentation"), fresh);
     }
 
     @Test
-    void aConflictLeavesTheFileAsItWasAndExitsTwo(@TempDir Path dir) throws Exception {
+    void onPartOfTheTreeImportCompletesItsObjectsAndLooksForNoNewOnes(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
+                + "<documentation>declared elsewhere</documentation><subtype>x</subtype>"));
+        roles.put(OTHER_OID, role(OTHER_OID, "Server Role", ""));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>curated</description>"))
+                .getParent().getParent();
+        String elsewhere = role(OID, "Pulled Role", "<documentation>as deployed</documentation>");
+        Path other = write(dir, "tree/docs/a.xml", elsewhere);
+        gitCommit(tree);
+
+        assertEquals(0, pull(tree.resolve("roles"), "--import"), stderr);
+
+        String text = Files.readString(tree.resolve("imported/RoleType/Pulled Role." + OID + ".xml"));
+        assertTrue(text.contains("<subtype>x</subtype>") && !text.contains("documentation"),
+                "a file outside the run declares the documentation: " + text);
+        assertEquals(elsewhere, Files.readString(other), "a file outside the run is read, not edited");
+        assertEquals(List.of("Pulled Role." + OID + ".xml"), names(tree.resolve("imported/RoleType")));
+        assertTrue(stderr.contains("part of the tree") && stderr.contains("a file outside this run"), stderr);
+    }
+
+    @Test
+    void anImportNoRuleKeepsAnObjectThePartOfItTheTreeDeclares(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<documentation>server only</documentation>"));
+        roles.put(OTHER_OID, role(OTHER_OID, "Server Role", ""));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "")).getParent().getParent();
+        Path policy = write(dir, "midgie.policy", "RoleType/*  import=no\n");
+        Path imported = dir.resolve("imported");
+
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString(), "--policy", policy.toString()),
+                stderr);
+
+        assertFalse(Files.exists(imported), stderr);
+        assertFalse(stderr.contains("holds more"), stderr);
+    }
+
+    @Test
+    void anObjectNamedLikeAFileTheServerDoesNotHoldIsNotImportedBesideIt(@TempDir Path dir) throws Exception {
+        roles.put(OTHER_OID, role(OTHER_OID, "Pulled Role", ""));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "")).getParent().getParent();
+        Path imported = dir.resolve("imported");
+
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString()), stderr);
+
+        assertFalse(Files.exists(imported), stderr);
+        assertTrue(stderr.contains("is not imported") && stderr.contains(OTHER_OID), stderr);
+    }
+
+    @Test
+    void withoutATreeRootImportNeedsToBeToldWhereTo(@TempDir Path dir) throws Exception {
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "")).getParent().getParent();
+
+        assertEquals(2, pull(tree, "--import"), stderr);
+
+        assertTrue(stderr.contains("--import-dir"), stderr);
+    }
+
+    @Test
+    void aConflictLeavesTheFilesAsTheyWereAndExitsTwo(@TempDir Path dir) throws Exception {
         // One keyless entry, edited on the server: nothing pairs the file's version with the server's.
-        roles.put(OID, role(OID, "Pulled Role", inducement("new")));
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", inducement("old")));
-        Path remainder = dir.resolve("remainder");
-        Path file = write(dir, "remainder/RoleType/Pulled Role." + OID + ".xml", "as it was");
+        roles.put(OID, role(OID, "Pulled Role", inducement("new") + "<subtype>x</subtype>"));
+        String original = role(OID, "Pulled Role", inducement("old"));
+        Path file = write(dir, "tree/roles/a.xml", original);
+        Path imported = dir.resolve("imported");
 
-        assertEquals(2, pull(managed.getParent(), remainder), stderr);
+        assertEquals(2, pull(dir.resolve("tree"), "--import", "--import-dir", imported.toString()), stderr);
 
-        assertEquals("as it was", Files.readString(file));
+        assertEquals(original, Files.readString(file));
+        assertFalse(Files.exists(imported), "nothing of the object is written");
         assertTrue(stderr.contains("inducement") && stderr.contains("left as they are"), stderr);
     }
 
     @Test
-    void aNoRuleKeepsAManagedObjectOutOfTheRemainder(@TempDir Path dir) throws Exception {
-        roles.put(OID, role(OID, "Pulled Role", "<documentation>live only</documentation>"));
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", ""));
-        Path policy = write(dir, "midgie.policy", "RoleType/Pulled Role  remainder=no\n");
-        Path remainder = dir.resolve("remainder");
-        Path file = write(dir, "remainder/RoleType/Pulled Role." + OID + ".xml", "stale");
-
-        assertEquals(0, pull(managed.getParent(), remainder, "--policy", policy.toString()), stderr);
-
-        assertFalse(Files.exists(file), stderr);
-        assertTrue(stderr.contains("the policy no longer asks for it"), stderr);
-    }
-
-    @Test
-    void withoutARemainderFolderPullRefuses(@TempDir Path dir) throws Exception {
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", ""));
-
-        assertEquals(2, run(List.of("pull", managed.toString(), "--url", host, "-u", "administrator", "-p", "x")));
-
-        assertTrue(stderr.contains("remainder"), stderr);
-    }
-
-    @Test
-    void aManagedFileTakesTheServersValueForWhatItDeclares(@TempDir Path dir) throws Exception {
+    void aFileTakesTheServersValueForWhatItDeclares(@TempDir Path dir) throws Exception {
         roles.put(OID, role(OID, "Pulled Role", "<description>changed on the server</description>"
-                + "<documentation>live only</documentation>"));
-        Path managed = write(dir, "tree/roles/a.xml", """
+                + "<documentation>server only</documentation>"));
+        Path file = write(dir, "tree/roles/a.xml", """
                 <!-- curated by hand -->
                 <role xmlns="%s" oid="%s">
                     <name>Pulled Role</name>
@@ -213,9 +280,8 @@ class PullCliTest {
                 </role>
                 """.formatted(NS, OID));
         gitCommit(dir.resolve("tree"));
-        Path remainder = dir.resolve("tree/remainder");
 
-        assertEquals(0, pull(managed.getParent(), remainder), stderr);
+        assertEquals(0, pull(file.getParent()), stderr);
 
         assertEquals("""
                 <!-- curated by hand -->
@@ -223,37 +289,34 @@ class PullCliTest {
                     <name>Pulled Role</name>
                     <description>changed on the server</description>
                 </role>
-                """.formatted(NS, OID), Files.readString(managed));
-        String text = Files.readString(remainder.resolve("RoleType/Pulled Role." + OID + ".xml"));
-        assertTrue(text.contains("live only") && !text.contains("description"), text);
+                """.formatted(NS, OID), Files.readString(file));
+        assertEquals(List.of("roles"), names(dir.resolve("tree")), "nothing is added without --import");
         assertTrue(stderr.contains("changed description"), stderr);
     }
 
     @Test
-    void aManagedFileWithChangesOfItsOwnIsNotTouched(@TempDir Path dir) throws Exception {
+    void aFileWithChangesOfItsOwnIsNotTouched(@TempDir Path dir) throws Exception {
         roles.put(OID, role(OID, "Pulled Role", "<description>changed on the server</description>"));
-        Path managed = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>as deployed</description>"));
+        Path file = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "<description>as deployed</description>"));
         gitCommit(dir.resolve("tree"));
         String uncommitted = role(OID, "Pulled Role", "<description>edited, not committed</description>");
-        Files.writeString(managed, uncommitted);
-        Path remainder = dir.resolve("tree/remainder");
+        Files.writeString(file, uncommitted);
 
-        assertEquals(2, pull(managed.getParent(), remainder), stderr);
+        assertEquals(2, pull(file.getParent()), stderr);
 
-        assertEquals(uncommitted, Files.readString(managed));
+        assertEquals(uncommitted, Files.readString(file));
         assertTrue(stderr.contains("not committed"), stderr);
-        assertFalse(Files.exists(remainder), "nothing of the object is written");
     }
 
     @Test
-    void aManagedFileOutsideGitIsNotTouched(@TempDir Path dir) throws Exception {
+    void aFileOutsideGitIsNotTouched(@TempDir Path dir) throws Exception {
         roles.put(OID, role(OID, "Pulled Role", "<description>changed on the server</description>"));
         String original = role(OID, "Pulled Role", "<description>as deployed</description>");
-        Path managed = write(dir, "tree/roles/a.xml", original);
+        Path file = write(dir, "tree/roles/a.xml", original);
 
-        assertEquals(2, pull(managed.getParent(), dir.resolve("remainder")), stderr);
+        assertEquals(2, pull(file.getParent()), stderr);
 
-        assertEquals(original, Files.readString(managed));
+        assertEquals(original, Files.readString(file));
         assertTrue(stderr.contains("not in a git repository"), stderr);
     }
 
@@ -268,11 +331,19 @@ class PullCliTest {
         }
     }
 
-    private int pull(Path tree, Path remainder, String... extra) {
-        List<String> args = new ArrayList<>(List.of("pull", tree.toString(), "--remainder", remainder.toString(),
-                "--url", host, "-u", "administrator", "-p", "x", "--no-live-schema"));
+    private int pull(Path tree, String... extra) {
+        List<String> args = new ArrayList<>(List.of("pull", tree.toString(), "--url", host, "-u", "administrator",
+                "-p", "x", "--no-live-schema"));
         args.addAll(List.of(extra));
         return run(args);
+    }
+
+    /** The visible entries of {@code folder}, sorted. */
+    private static List<String> names(Path folder) throws IOException {
+        try (java.util.stream.Stream<Path> entries = Files.list(folder)) {
+            return entries.map(entry -> entry.getFileName().toString()).filter(name -> !name.startsWith("."))
+                    .sorted().toList();
+        }
     }
 
     private int run(List<String> args) {

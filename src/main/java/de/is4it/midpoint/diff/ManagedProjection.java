@@ -25,11 +25,11 @@ import com.evolveum.midpoint.prism.key.NaturalKeyDefinition;
 import com.evolveum.midpoint.prism.path.ItemName;
 
 /**
- * What a managed file has to become so that it says what the server says about the items it declares: the edits
- * {@code pull} makes to the tree's own files.
+ * What a file of the tree has to become so that it says what the server says about the items it declares: the
+ * edits {@code pull} makes.
  *
  * <p>The file keeps its shape. An item it declares takes the server's value; one the server no longer holds goes;
- * nothing is added — what the server holds beyond the file goes to the remainder, as before. In detail:
+ * nothing is added — what the server holds beyond the tree's files only {@code --import} brings in. In detail:
  * <ul>
  * <li>a single-valued item, and one without a definition, is <b>replaced</b> by the server's value when the two
  * differ, and <b>deleted</b> when the server holds none;</li>

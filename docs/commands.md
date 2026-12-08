@@ -123,10 +123,11 @@ On a tracked tree, `deploy` also removes the values the tree has dropped since t
 
 ## `pull` — from the server into the tree
 
-Reads the run's objects from the server, and the ones the policy names; brings the tree's own files in line with the server for the items they declare, changing nothing else in them; and writes everything they do not declare into a remainder folder, one file per object. `git diff` is the review. With the remainder in the run, `deploy` holds the server to the whole object; on a server the tree is pulled from, it refuses to undo edits made there that the tree has not taken in. See [Pulling from the server](pull.md).
+Reads the objects the given files describe from the server and brings the files in line with it for the items they declare, changing nothing else in them and adding nothing. With `--import` it also brings in what the tree does not hold: what is missing of those objects and, on a run over the whole tree, the objects no file describes — as new files in an import folder, yours from then on. `git diff` is the review. On a server the tree is pulled from, `deploy` refuses to undo edits made there that the tree has not taken in. See [Pulling from the server](pull.md).
 
 ```bash
-midgie pull config/ --url https://dev.mp.example/midpoint --remainder remainder/
+midgie pull config/ --url https://dev.mp.example/midpoint            # update what the files declare
+midgie pull . --import --url https://dev.mp.example/midpoint         # and bring in what is new
 ```
 
 ## `init` — one-off set-up

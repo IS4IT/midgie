@@ -1,118 +1,146 @@
 # Pulling from the server
 
-A tree usually grows on a live server: you change something in the GUI, try it, change it again, and when it works you copy it into the tree by hand, from Studio or the raw XML editor. **`midgie pull`** does the copying in the other direction. It reads the objects from the server, brings the tree's own files in line with it for the items they declare, and writes everything else into a **remainder folder**, one file per object. `git diff` then shows what changed on the server, and `git add -p` takes what you want.
+A tree usually grows on a live server: you change something in the GUI, try it, change it again, and when it works you copy it into the tree by hand, from Studio or the raw XML editor. **`midgie pull`** does the copying in the other direction. It reads the objects your files describe from the server and changes the files to say what the server says, for the items they declare. `git diff` then shows what changed on the server, and `git add -p` takes what you want.
 
 ```bash
 midgie pull config/ --url https://dev.mp.example/midpoint
 git diff
 ```
 
-## Managed files and the remainder
+A plain `pull` only updates: it adds nothing to a file and creates no file. A tree that declares a tenth of the system configuration stays a tenth of it. To bring in what the tree does not hold yet, add [`--import`](#bringing-in-what-the-tree-does-not-hold---import).
 
-The tree describes **whole objects**, in two parts:
-
-- the **managed** files you write and curate yourself, as before — the 5% of a system configuration that you care about, split over as many files as you like;
-- the **remainder**, which `pull` writes: for each object, everything the managed files leave out. It lives in a folder of its own, `<remainder>/<Type>/<name>.<oid>.xml`:
-
-```
-config/
-  sysconfig/logging.xml
-  sysconfig/gui.xml
-  roles/…
-remainder/
-  SystemConfigurationType/SystemConfiguration.00000000-0000-0000-0000-000000000001.xml
-  RoleType/Superuser.00000000-0000-0000-0000-000000000004.xml
-```
-
-A file is named as the GUI shows the object, with characters a file system refuses replaced by `_`, and made unique by its OID. A rename on the server renames the file. Type folders use the schema's type name (`RoleType`).
-
-Because the two parts together are the whole object, an addition on the server is a change like any other: a diff against the tree no longer shows 95% of a system configuration as "different", only what actually changed.
-
-The folder is part of the tree's layout, so it is set in the tree's `.midgie.properties` (read relative to that file), or with `--remainder DIR`:
-
-```properties
-# .midgie.properties at the repository root
-remainder = remainder
-```
-
-`deploy` and a live `diff` read the same key: see [deploying with the remainder](#deploying-with-the-remainder).
-
-## What goes into a remainder file
-
-Whatever the managed files do not declare, item by item:
-
-- An item no managed file declares goes in whole.
-- A **single-valued container** a managed file declares is followed into: a file declaring `logging/rootLoggerAppender` leaves the rest of `logging` to the remainder.
-- A **list entry** is paired with the file's entries by container id or natural key, the way [fragments](commands.md#apply-order-and-fragments) are combined. A paired entry with a natural key is followed into, and its part in the remainder repeats the key, so the two halves pair up again when the tree is deployed. An entry equal to one the file declares stays with the file. An entry the file has no counterpart for goes to the remainder whole.
-- A **multi-valued property or reference** keeps the values the file does not list in the remainder — except a reference the file writes as a [search filter](safety.md), which only a deploy can match with the OID it resolved to.
-- A **single-valued item** the file declares, and an item without a schema definition, belong to the file outright.
-
-Left out of every remainder file, as deploy leaves them alone: operational items and value metadata (`_metadata`, `metadata`), the object's `version` and every container id, protected values (passwords and other encrypted strings), items the server did not send (`incomplete`), and items the policy marks [`apply=never`](policy.md#applynever). The `name` always stays, so that a file says which object it holds. Each file starts with a fixed comment and holds no timestamp, so pulling twice from an unchanged server writes the same bytes.
+Every file is treated alike. There are no special folders and no generated files: a file `pull` wrote is yours from then on, to edit, move or split like one you wrote yourself.
 
 ## What pull changes in your files
 
-Where a managed file and the server disagree about an item the file declares, `pull` changes the file to say what the server says — and nothing else in it. A file keeps its shape: an item it declares takes the server's value, one the server no longer holds goes, and nothing is added — what is new on the server goes to the remainder.
+Where a file and the server disagree about an item the file declares, `pull` changes the file to say what the server says — and nothing else in it. A file keeps its shape: an item it declares takes the server's value, one the server no longer holds goes, and nothing is added.
 
 - A changed value is rewritten where it stands. For a structured value, the elements are compared with the server's one by one and only what differs is rewritten: a mapping whose script changed on the server keeps its `<expression>`, `<script>` and `<code>` elements, and only the code inside the CDATA section changes.
 - A value, list entry or item the server no longer holds is removed, with its line when it stood alone on it. A container left with nothing in it goes whole.
-- A list entry without a natural key, paired with the server's by container id alone, is written whole where the old one stood, indented to match.
+- A list entry without a natural key, paired with the server's by container id alone, is written whole where the old one stood, indented the way the file indents.
 
 Everything else stays as it was: comments, blank lines, attribute order, namespace prefixes, CDATA sections, line endings and a byte-order mark. A rewritten element that uses a prefix the file does not bind brings its own declaration. A comment inside a value that is rewritten is lost, and `pull` says so.
 
 ```diff
-     <logging>
-         <classLogger>
-             <!-- Projector noise -->
--            <level>INFO</level>
-+            <level>DEBUG</level>
-             <package>com.evolveum.midpoint.model.impl.lens.projector.Projector</package>
+     <org oid="…">
+         <name>Sales East</name>
+         <!-- moved in spring -->
+-        <locality>Berlin</locality>
++        <locality>Leipzig</locality>
+         <costCenter>4711</costCenter>
 ```
 
-Some disagreements stay as they are, and `pull` names them: items the policy marks `apply=on-create` or `apply=if-absent` (the file holds the value the object is created or filled in with, not the one it has now), and references the file writes as a [search filter](safety.md), which only a deploy can judge against the OID the server holds.
+Some disagreements stay as they are, and `pull` names them: items the policy marks `apply=on-create` or `apply=if-absent` (the file holds the value the object is created or filled in with, not the one it has now), and references the file writes as a [search filter](safety.md), which only a deploy can judge against the OID the server holds. Items the server owns are never pulled: operational items and value metadata, protected values (passwords and other encrypted strings), items the server did not send, and items the policy marks [`apply=never`](policy.md#applynever).
 
-**Git is the safety net, so it is required.** `pull` edits only a file that is committed as it stands: a file outside a git repository, or one with changes of its own not yet committed, is left alone — with a warning naming what would change — and so is the rest of that object, its remainder included. Commit or stash first; then `git diff` shows exactly what the pull did, and `git checkout` undoes it.
+**Git is the safety net, so it is required.** `pull` edits only a file that is committed as it stands: a file outside a git repository, or one with changes of its own not yet committed, is left alone — with a warning naming what would change — and so is the rest of that object. Commit or stash first; then `git diff` shows exactly what the pull did, and `git checkout` undoes it.
 
 **Verify, or refuse.** Every edited file must read back as the file with the server's values put in. If it does not — or an edit cannot be placed, or the file is in an encoding other than UTF-8 — `pull` writes nothing for that object, says which file and what would have changed, and exits 2.
 
-**Conflicts.** One disagreement has no right answer: a list where the file holds entries the server does not, **and** the server holds entries the file does not, with nothing to pair them — typically a list entry without a natural key that someone edited on the server. Taking the server's entry into the file would be a guess at which one it replaces. `pull` leaves that object's files as they were, says which list it is, and exits 2. Deploy the tree (the file's version wins) or bring the file in line with the server by hand, then pull again.
+**Conflicts.** One disagreement has no right answer: a list where the tree holds entries the server does not, **and** the server holds entries the tree does not, with nothing to pair them — typically a list entry without a natural key that someone edited on the server. Taking the server's entry into the file would be a guess at which one it replaces. `pull` leaves that object's files as they were, says which list it is, and exits 2. Deploy the tree (the file's version wins) or bring the file in line with the server by hand, then pull again.
 
-## Which objects get a file
+**An object the server does not hold** is named in a note, and its files stay: `pull` cannot tell an object deleted on the server from one that has not been deployed yet.
 
-The policy's `remainder` knob decides, per object:
+## Bringing in what the tree does not hold: `--import`
 
-| | default | override |
-|---|---|---|
-| an object the run's files manage | a remainder file | `remainder=no` |
-| any other object on the server | none | `remainder=yes` |
-
-```
-# every role and archetype, managed or not
-RoleType/*       remainder=yes
-ArchetypeType/*  remainder=yes
-# but not this one
-RoleType/Scratchpad  remainder=no
+```bash
+midgie pull . --import --url https://dev.mp.example/midpoint
 ```
 
-A `remainder=yes` rule makes `pull` list every object of the types its selector names; `*/*  remainder=yes` lists every type the server serves, so name what you do *not* want with more specific `no` rules (`UserType/*  remainder=no`, `ShadowType/*  remainder=no`). A type every object of which a more specific `no` rule excludes is not listed at all. A type the server does not serve — midgie's schema knows types an older midPoint line does not have yet, such as 4.11's `AllowedConnectorsListType` on 4.10 — is skipped with a note, and its remainder files are left as they are. A rule naming an object by OID decides for that object but never makes `pull` list a type. One built-in rule ships: `LookupTableType/midgie-state  remainder=no`, since midgie's own [state](removal-detection.md) belongs to the server it describes, not to a tree.
+`--import` does everything a plain pull does, and then adds what no file of the tree declares. That is two different things:
 
-Some objects change on their own: a node checks in every few seconds, a task records its progress. Pulled into the remainder they show as a change on every pull, and a deploy would put the old value back. Keep such objects out with `remainder=no`, or such items with `apply=never` (`TaskType/*/activityState  apply=never`).
+**What is missing of an object you have.** The server's role holds a description, three inducements and an approval policy; your file declares the description. The rest goes into a file of its own for that object, in the import folder:
 
-A file in the remainder folder is removed when its object is gone from a type `pull` listed in full, when the policy no longer asks for it, or when the managed files now declare all of it. A file `pull` cannot judge this run is left alone.
+```
+config/
+  roles/sales-manager.xml                                  ← yours: the description
+imported/
+  RoleType/Sales Manager.4f0c…91d2.xml                     ← written by --import: everything else
+```
+
+The two files together are the whole role, and they deploy as one object, as [fragments](commands.md#apply-order-and-fragments) always do. When that file is already there, what is new on the server is **added to it**: after the last element of the same name, else where the schema orders it, indented the way the file indents — and nothing else in the file changes.
+
+**Objects the tree has no file for.** A role someone created in the GUI is written to the same folder, whole. This happens only when the run is the **whole tree**: a run over part of it names its objects, and a new one is not among them. Which types are looked through is the policy's [`import`](#which-objects-are-imported) knob; by default, the configuration types.
+
+What is brought in is the object as the server holds it, minus what deploy never writes anyway: operational items and value metadata (`_metadata`, `metadata`), the object's `version` and every container id, protected values, items the server did not send (`incomplete`), and items the policy marks [`apply=never`](policy.md#applynever).
+
+### The import folder
+
+New files land in `imported/` in the tree's root, as `<Type>/<name>.<oid>.xml`: the type as the schema names it (`RoleType`), the name as the GUI shows it with characters a file system refuses replaced by `_`, and the OID to make it unique. Another place is `import-dir` in the tree's `.midgie.properties` (read relative to that file), or `--import-dir DIR`:
+
+```properties
+# .midgie.properties at the repository root
+import-dir = config/unsorted
+```
+
+The tree's root is the folder of its `.midgie.properties`, else the git repository's top folder. Where neither exists, `--import` needs `--import-dir`.
+
+**The folder is only where new files land.** midgie attaches no meaning to it afterwards. Move a file to where it belongs, rename it, cut it into three: `pull` finds an object by what a file declares, never by where the file lies or what it is called. Once you have moved an object's file out of the folder, the next thing that is new on the server for that object goes into a fresh file there, holding only what is new.
+
+To take over one item, move its element from the imported file into a file of your own. To take over nothing and still see when the server changes, leave the imported files where they are and pull.
+
+### Which objects are imported
+
+The policy's `import` knob decides, per object:
+
+| | without a rule | `import=yes` | `import=no` |
+|---|---|---|---|
+| an object in the run | what is missing of it is brought in | the same | left the part of it the tree declares |
+| an object the tree has no file for | not imported | imported (whole-tree runs) | not imported |
+
+```
+# roles are curated by hand here: nothing is added to them, and no new ones come in
+RoleType/*  import=no
+# but this one is taken whole
+RoleType/Sales Manager  import=yes
+# users are data, but this service account is configuration
+UserType/svc-reporting  import=yes
+```
+
+An `import=yes` rule makes `pull --import` list every object of the types its selector names. midgie ships `import=yes` for the types that hold configuration — system configuration, security and value policies, archetypes, roles, services, object templates and collections, dashboards, reports, function libraries, resources, connector hosts, lookup tables, marks, policies, message templates, forms, certification definitions, schemas, tasks and sequences — and for none of the types that hold data or belong to one server (users, shadows, cases, nodes, connectors, orgs, …). A line of your own with the same selector overrides one of them (`TaskType/*  import=no`), and the [whole list](policy.md#built-in-rules) is in the policy `init --write-policy` writes. A type the server does not serve, such as one that is new in a later midPoint line, is skipped. A rule naming an object by OID decides for that object but never makes `pull` list a type. midgie's own [state](removal-detection.md) is never imported.
+
+`import=no` is how an object stays partial on purpose. Without it, `--import` fills up every object in the run: pull a folder holding one fragment of the system configuration with `--import`, and the other 95% arrives in `imported/`. Either leave `--import` off for such a run, or say `SystemConfigurationType/*  import=no`.
+
+Some items change on their own: a sequence counts up, a resource caches what its connector can do. midgie marks the ones it knows `apply=never`, so they are neither pulled nor deployed. Where an object of yours shows a change on every pull, keep the item out the same way (`TaskType/*/activityState  apply=never`), or the object with `import=no`.
+
+### What a plain pull tells you
+
+Without `--import`, `pull` counts the objects of the run that hold more on the server than the tree declares, and says so in one line; `-v` names the items. Nothing is written for them. Objects the tree has no file for are not looked for at all, so a plain pull reads only the objects it was given.
 
 ## Pulling part of a tree, and stages
 
-The run's paths are the managed part. An object whose managed files lie partly outside the run is skipped with a note — its remainder would otherwise take in what those other files declare — so pull the folders that describe an object together. As with deploy, files of a [stage](staging.md) the run does not pull from do not count (`--stages`, or `stages` in the tree's `.midgie.properties`):
+A pull over part of a tree does for those files exactly what a pull over all of it would: each file is brought in line with the server on its own.
+
+With `--import`, what is *missing* of an object depends on every file the tree has of it, so the object's files outside the run are read too — read, never edited — and what they declare is not brought in a second time. The object's file in the import folder is the one exception: `--import` adds to it wherever the run's paths point. New objects are only looked for when the run covers the whole tree.
+
+As with deploy, files of a [stage](staging.md) the run does not pull from do not count (`--stages`, or `stages` in the tree's `.midgie.properties`):
 
 ```bash
-# pull from dev: dev's stage-specific items land in nothing but stages/dev
+# pull from dev: what dev's stage files declare is updated in stages/dev and nowhere else
 midgie pull config/ stages/dev/ --url https://dev.mp.example/midpoint
 ```
 
-## Deploying with the remainder
+## Two ways to work with it
 
-An object deployed **with its remainder file and every other file of it** runs under `--scope full` and `--multivalue replace`: the tree holds the whole object, so an item or a list entry the tree lacks was added on the server since the last pull, and the deploy removes it. That is what keeps a test or production server to exactly what the tree says. A scope or multivalue you ask for — on the command line, in a config file, or by a policy rule for the object — wins over that, and items marked `apply=never` are never touched.
+midgie does not decide what the imported files are for. What you deploy, and under which [scope](strategy.md), does.
 
-Deploying the managed files alone leaves the remainder out of the run, so the object is [not complete](strategy.md#full-scope-needs-the-whole-object) and runs under `--scope present` with a note. That is the way to deploy only what you curate, onto a server whose other settings are not yours — a newer midPoint version on dev than on production, say, where the remainder holds the newer version's defaults.
+**Deploy what you curate; watch the rest.** Keep your own files in one folder and deploy only that. An object whose other files are not in the run is [not complete](strategy.md#full-scope-needs-the-whole-object), so it runs under `--scope present` whatever is asked for, and nothing outside your files is touched. The imported files are your view of the server: `pull --import` and `git diff` show what changed there, and you move into your own files what you decide to own.
+
+```bash
+midgie deploy config/ --url https://prod.mp.example/midpoint
+```
+
+Mind a pipeline that deploys the repository root: it deploys the imported files with everything else. Point it at your own folder, or put the import folder outside what it deploys.
+
+**The tree is the whole truth.** Deploy everything, and say for which objects the tree is complete with the policy knobs that exist for that:
+
+```
+SystemConfigurationType/*  scope=full  multivalue=replace
+RoleType/*                 scope=full  multivalue=replace
+```
+
+Then an item or a list entry the tree lacks was added on the server since the last pull, and the deploy removes it. Items marked `apply=never` are never touched either way.
+
+Both can live in one tree, per type or per object.
 
 ## Deploying back to the server you pull from
 
@@ -152,30 +180,30 @@ What it needs, and what it cannot see:
 
 ## Reviewing with git
 
-The remainder is ordinary files, so git is the review tool:
+Everything `pull` writes is an ordinary file, so git is the review tool:
 
 ```bash
-midgie pull config/ stages/dev/
-git diff --stat remainder/          # which objects changed on the server
-git add -p remainder/               # take what you want
-git checkout .                      # throw the rest away
+midgie pull . --import
+git status --short                  # new files: objects and items the tree did not hold
+git diff --stat                     # which files changed on the server's account
+git add -p                          # take what you want
+git checkout . && git clean -fd imported/   # throw the rest away
 ```
 
-Items keep the schema's order and list entries the server's, so a re-ordered list is a real change on the server. `git config diff.colorMoved dimmed-zebra` shows a block that only moved in dimmed colours, so it is not mistaken for an edit.
-
-To curate an item, move it from the remainder into a managed file; the next pull leaves it out of the remainder.
+In a new file, items keep the schema's order and list entries the server's. `git config diff.colorMoved dimmed-zebra` shows a block that only moved in dimmed colours, so it is not mistaken for an edit.
 
 ## Options and exit codes
 
-`pull [PATH…] --url URL` takes the [connection](reference.md#connection-live-modes) and [schema](reference.md#schema-extension-items) options, plus:
+`pull PATH… --url URL` takes the [connection](reference.md#connection-live-modes) and [schema](reference.md#schema-extension-items) options, plus:
 
 | flag | meaning |
 |---|---|
-| `--remainder DIR` | where the remainder files go; `remainder` in the tree's `.midgie.properties` |
-| `--policy FILE` | its `remainder` rules choose the objects, its `apply=never` items are left out |
+| `--import` | also bring in what no file of the tree declares |
+| `--import-dir DIR` | where `--import` writes new files; `import-dir` in the tree's `.midgie.properties`; default `imported/` in the tree's root |
+| `--policy FILE` | its `import` rules choose what `--import` brings in, its `apply=never` items are not pulled |
 | `--stages GLOB` | folders that each hold one stage's files, as deploy takes it |
 | `--app NAME` | the deployment's name on the server when it is not the repository's own, as deploy takes it |
 | `--dry-run` | print what would change as a diff on stdout; write nothing |
 | `-q`, `-v`, `--trace` | quieter, or more detail |
 
-Everything is read before anything is written, so a server that stops answering leaves the folder as it was. Exit `0` when the folder was written or already in step, `1` under `--dry-run` when something would change, `2` on an error or a [conflict](#what-pull-changes-in-your-files).
+Everything is read before anything is written, so a server that stops answering leaves the files as they were. Exit `0` when the files were written or already in step, `1` under `--dry-run` when something would change, `2` on an error, a file that could not be edited, or a [conflict](#what-pull-changes-in-your-files).

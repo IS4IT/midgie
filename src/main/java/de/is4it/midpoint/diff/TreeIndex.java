@@ -133,6 +133,30 @@ final class TreeIndex {
     }
 
     /**
+     * Whether {@code run} holds the whole tree: every object file of it is among the run's, or among
+     * {@code alsoHeld} (files the run read that are not objects of its own, such as extension schemas), or
+     * belongs to a stage the run does not deploy from.
+     */
+    boolean covers(Run run, List<File> alsoHeld) {
+        Set<String> held = new HashSet<>(run.files());
+        for (File file : alsoHeld) {
+            held.add(canonical(file).getPath());
+        }
+        for (Entry entry : entries) {
+            if (held.contains(canonical(entry.file()).getPath())) {
+                continue;
+            }
+            String stage = stageOf(entry.file());
+            if (stage != null && !run.stages().contains(stage)) {
+                continue;
+            }
+            LOG.debug("tree index: {} is not part of this run", entry.file());
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * The files of the tree describing the object {@code typeName}/{@code oid}/{@code name} that {@code run} does
      * not hold, minus those of stages it does not deploy from.
      */

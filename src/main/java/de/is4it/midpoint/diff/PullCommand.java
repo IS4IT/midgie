@@ -21,7 +21,6 @@ import java.util.concurrent.Callable;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.w3c.dom.Element;
 
 import com.evolveum.midpoint.prism.Objectable;
 import com.evolveum.midpoint.prism.PrismContext;
@@ -35,24 +34,26 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 
 /**
- * {@code midgie pull}: write what the server holds of each object beyond the tree's own files into the remainder
- * folder, one file per object ({@link RemainderLayout}).
+ * {@code midgie pull}: bring the tree's files in line with the server.
  *
- * <p>The tree's files are the <em>managed</em> part of an object, written and curated by hand; the remainder is
- * the rest, generated. Together they are the whole object, which is what lets a deploy of both run under
- * {@code --scope full} and a diff show a change on the server as exactly that change. pull leaves the managed
- * files as they are: where they and the server disagree, it says so, and the deploy settles it.
+ * <p>Every file given says something about an object; pull makes it say what the server says about the same
+ * items ({@link ManagedProjection}, {@link ManagedFileEditor}): a changed value is changed, one the server no
+ * longer holds is removed, and nothing else in the file moves. Nothing is added and no file is created, so a
+ * tree that declares a tenth of an object stays a tenth of it. Git is the review: {@code git diff} shows what
+ * changed on the server, and a file with changes not yet committed is left alone.
  *
- * <p>Which objects get a remainder file is the policy's {@code remainder} knob: an object the tree manages gets
- * one unless a rule says {@code remainder=no}; any other object only where a rule says {@code remainder=yes}.
- * Git is the review: pull writes the files and {@code git diff} shows what changed on the server.
+ * <p>{@code --import} also brings in what no file of the tree declares. What is missing of an object the run
+ * holds goes to that object's file in the import folder ({@link ImportLayout}), added to it when it exists; for
+ * that, every file the tree has of the object counts, the ones outside the run included. And when the run is
+ * the whole tree, the objects no file describes are written there too, for the types the policy marks
+ * {@code import=yes}. The folder is only where new files land: from then on they are tree files like any other.
  */
 @Command(
         name = "pull",
         mixinStandardHelpOptions = true,
         versionProvider = VersionProvider.class,
-        description = "Write what the server holds beyond the tree's files into the remainder folder, one file "
-                + "per object."
+        description = "Bring the tree's files in line with the server; with --import, also bring in what the "
+                + "tree does not hold yet."
 )
 public class PullCommand implements Callable<Integer> {
 
@@ -61,6 +62,9 @@ public class PullCommand implements Callable<Integer> {
     private static final int EXIT_CHANGES = 1;
     private static final int EXIT_ERROR = 2;
 
+    /** The folder under the tree root that new files go to when nothing names another. */
+    static final String DEFAULT_IMPORT_DIR = "imported";
+
     /**
      * The key prefix of the {@code midgie-state} row saying a tree is pulled from that server — which makes a
      * deploy there refuse to undo an edit the tree has not taken in yet.
@@ -68,8 +72,7 @@ public class PullCommand implements Callable<Integer> {
     static final String MARKER_PREFIX = "pull:";
 
     @Parameters(index = "0..*", arity = "0..*", paramLabel = "PATH",
-            description = "The tree's files or folders: the managed part of each object, which pull leaves out "
-                    + "of the remainder.")
+            description = "The tree's files or folders to bring in line with the server.")
     List<File> paths;
 
     @Mixin
@@ -78,19 +81,24 @@ public class PullCommand implements Callable<Integer> {
     @Mixin
     ConnectionOptions connectionOptions;
 
-    @Option(names = "--remainder", paramLabel = "DIR",
-            description = "The folder the remainder files go to, usually set as 'remainder' in the tree's "
-                    + ".midgie.properties.")
-    File remainder;
+    @Option(names = "--import",
+            description = "Also bring in what no file of the tree declares: the missing items of the objects in "
+                    + "this run and, when the run is the whole tree, the objects the tree has no file for.")
+    boolean importNew;
+
+    @Option(names = "--import-dir", paramLabel = "DIR",
+            description = "The folder --import writes new files to, as <Type>/<name>.<oid>.xml. Default: 'imported' "
+                    + "in the tree's root; usually set as 'import-dir' in the tree's .midgie.properties.")
+    File importDir;
 
     @Option(names = "--policy", paramLabel = "FILE",
-            description = "Policy file; its 'remainder' rules decide which objects get a remainder file, and "
-                    + "items it marks apply=never are left out of them.")
+            description = "Policy file: items it marks apply=never are not pulled, and its 'import' rules say "
+                    + "which objects --import brings in.")
     File policyFile;
 
     @Option(names = "--stages", paramLabel = "GLOB", split = ",",
             description = "Folders that each hold one stage's part of the tree, as deploy takes it: another "
-                    + "stage's files do not count as managed files outside this run.")
+                    + "stage's files do not count as files of an object outside this run.")
     List<String> stages;
 
     @Option(names = "--app", paramLabel = "NAME",
@@ -99,8 +107,8 @@ public class PullCommand implements Callable<Integer> {
     String app;
 
     @Option(names = "--dry-run",
-            description = "Show what would change in the remainder folder, as a diff, without writing. Exits 1 "
-                    + "if anything would change.")
+            description = "Show what would change in the files, as a diff, without writing. Exits 1 if anything "
+                    + "would change.")
     boolean dryRun;
 
     @Option(names = {"--quiet", "-q"},
@@ -114,7 +122,7 @@ public class PullCommand implements Callable<Integer> {
     @Option(names = "--trace", description = "Log everything, HTTP included.")
     boolean trace;
 
-    /** One object pull looked at: what the server holds, and the tree's managed part of it, if any. */
+    /** One object pull looked at: what the server holds, and the run's files of it, if any. */
     private static final class Candidate {
         final String typeName;
         final String restType;
@@ -140,13 +148,24 @@ public class PullCommand implements Callable<Integer> {
         }
     }
 
-    /** A change to one remainder file: written anew, rewritten, or removed ({@code text == null}). */
+    /** A change to one file: written anew ({@code before == null}) or rewritten. */
     private record Change(File file, String before, String text, String reason) {
     }
 
     private Policy policy;
     private boolean failed;
     private int skipped;
+
+    /** Objects of the run the server holds more of than the tree's files declare, on a run without --import. */
+    private int withMore;
+
+    /** The tree's object files, or {@code null} when nothing says where the tree ends. */
+    private TreeIndex index;
+    private TreeIndex.Run run;
+
+    /** Where --import writes, and the files already there by OID; {@code null} without --import. */
+    private ImportLayout layout;
+    private Map<String, File> imported = Map.of();
 
     @Override
     public Integer call() {
@@ -160,29 +179,16 @@ public class PullCommand implements Callable<Integer> {
             return EXIT_ERROR;
         }
         if (connectionOptions.oid != null) {
-            System.err.println("midgie: pull reads every object of the tree and its policy; --oid does not apply.");
-            return EXIT_ERROR;
-        }
-        if (remainder == null) {
-            System.err.println("midgie: pull needs a folder to write to: set 'remainder' in the tree's "
-                    + ".midgie.properties, or pass --remainder DIR.");
+            System.err.println("midgie: pull reads every object the given files describe; --oid does not apply.");
             return EXIT_ERROR;
         }
         if (paths == null || paths.isEmpty()) {
-            System.err.println("midgie: provide at least one PATH: the tree's files, which pull leaves out of "
-                    + "the remainder.");
+            System.err.println("midgie: provide at least one PATH: the files or folders to bring in line with "
+                    + "the server ('.' for everything here).");
             return EXIT_ERROR;
         }
-        RemainderLayout layout = new RemainderLayout(remainder);
-        for (File path : paths) {
-            if (layout.contains(path)) {
-                System.err.println("midgie: " + path + " lies in the remainder folder " + remainder + "; give the "
-                        + "tree's own files, which pull leaves out of the remainder.");
-                return EXIT_ERROR;
-            }
-        }
         try {
-            return run(layout);
+            return run();
         } catch (Exception e) {
             String message = (e.getMessage() != null) ? e.getMessage() : e.toString();
             System.err.println("midgie: " + message);
@@ -191,19 +197,21 @@ public class PullCommand implements Callable<Integer> {
         }
     }
 
-    private Integer run(RemainderLayout layout) throws Exception {
+    private Integer run() throws Exception {
         PrismContext prismContext = SchemaOptions.newBaseContext();
         policy = Policy.effective(policyFile);
 
-        Discovery.ScanResult scan = Discovery.scan(prismContext, paths, List.of(remainder));
+        Discovery.ScanResult scan = Discovery.scan(prismContext, paths);
         if (!scan.unreadable().isEmpty()) {
             scan.unreadable().forEach(this::warn);
             return EXIT_ERROR;
         }
         Map<String, org.w3c.dom.Element> schemaMap = new LinkedHashMap<>();
         Set<String> schemaOids = new HashSet<>();
+        List<File> schemaFiles = new ArrayList<>();
         for (SchemaFile schema : scan.schemas()) {
             schemaMap.put(schema.description(), schema.schemaElement());
+            schemaFiles.add(schema.sourceFile());
             if (schema.deployable() && schema.fragment().oid() != null) {
                 schemaOids.add(schema.fragment().oid());
             }
@@ -222,7 +230,7 @@ public class PullCommand implements Callable<Integer> {
 
         List<String> warnings = new ArrayList<>(scan.warnings());
         List<String> unreadable = new ArrayList<>();
-        List<DeployObject> managed = DeployObject.group(
+        List<DeployObject> units = DeployObject.group(
                 DeployCommand.parseObjects(prismContext, scan, warnings, unreadable));
         if (!unreadable.isEmpty()) {
             unreadable.forEach(this::warn);
@@ -233,91 +241,91 @@ public class PullCommand implements Callable<Integer> {
         }
 
         File root = TreeIndex.rootFor(paths);
-        TreeIndex index = null;
-        TreeIndex.Run run = null;
+        boolean wholeTree = true;
         if (root != null) {
-            index = TreeIndex.build(prismContext, root, (stages != null) ? stages : List.of(), List.of(remainder));
-            run = index.run(managed, paths);
+            index = TreeIndex.build(prismContext, root, (stages != null) ? stages : List.of(), List.of());
+            run = index.run(units, paths);
+            wholeTree = index.covers(run, schemaFiles);
+        }
+        if (importNew) {
+            if (importDir == null && root == null) {
+                System.err.println("midgie: --import needs a folder for new files: nothing says where this tree's "
+                        + "root is (no .midgie.properties, no git repository), so pass --import-dir DIR.");
+                return EXIT_ERROR;
+            }
+            layout = new ImportLayout((importDir != null) ? importDir : new File(root, DEFAULT_IMPORT_DIR));
+            imported = layout.existing();
         }
 
         // Everything is read before anything is written: a server that stops answering half way leaves the
-        // remainder folder as it was, not half rewritten.
+        // files as they were, not half of them rewritten.
         Map<String, Candidate> candidates = new LinkedHashMap<>();
-        for (DeployObject unit : managed) {
-            Candidate candidate = findManaged(prismContext, client, unit);
+        // Type/name of files the server has no object for under their OID, or several under their name: an
+        // object of that name is not a new one to import beside them.
+        Map<String, DeployObject> unplaced = new LinkedHashMap<>();
+        for (DeployObject unit : units) {
+            Candidate candidate = findOnServer(prismContext, client, unit, unplaced);
             if (candidate != null) {
                 candidates.put(candidate.oid(), candidate);
             }
         }
-        List<String> listedTypes = policy.remainderTypes(typeNames(prismContext));
-        List<String> listedInFull = new ArrayList<>();
-        for (String typeName : listedTypes) {
-            ObjectTypes type = objectTypeNamed(typeName);
-            List<PrismObject<? extends Objectable>> objects;
-            try {
-                objects = LiveLookup.all(prismContext, client, type.getClassDefinition(), type.getRestType());
-            } catch (MidpointRestClient.RestException e) {
-                if (e.statusCode() != 400 && e.statusCode() != 404) {
-                    throw e;
+        if (importNew && !wholeTree) {
+            note("note: this run is part of the tree in " + shown(root) + ", so --import brings in what is missing "
+                    + "of its objects only; objects the tree has no file for are looked for when the whole tree "
+                    + "is pulled.");
+        } else if (importNew) {
+            for (String typeName : policy.importTypes(typeNames(prismContext))) {
+                ObjectTypes type = objectTypeNamed(typeName);
+                List<PrismObject<? extends Objectable>> objects;
+                try {
+                    objects = LiveLookup.all(prismContext, client, type.getClassDefinition(), type.getRestType());
+                } catch (MidpointRestClient.RestException e) {
+                    if (e.statusCode() != 400 && e.statusCode() != 404) {
+                        throw e;
+                    }
+                    // The bundled schema knows types an older server does not serve (PolicyType is new in 4.11).
+                    LOG.debug("pull: the server does not serve {} (HTTP {} on {}/search); skipped", typeName,
+                            e.statusCode(), type.getRestType());
+                    continue;
                 }
-                // The bundled schema knows types an older server does not serve (AllowedConnectorsListType is new
-                // in 4.11). Not listed, so none of its remainder files is read as gone from the server either.
-                note("note: the server does not serve " + typeName + " (HTTP " + e.statusCode() + " on "
-                        + type.getRestType() + "/search), so pull skips it.");
-                continue;
-            }
-            listedInFull.add(typeName);
-            for (PrismObject<? extends Objectable> live : objects) {
-                candidates.putIfAbsent(live.getOid(), new Candidate(typeName, type.getRestType(), live));
+                for (PrismObject<? extends Objectable> live : objects) {
+                    if (candidates.containsKey(live.getOid()) || schemaOids.contains(live.getOid())) {
+                        continue;
+                    }
+                    Candidate candidate = new Candidate(typeName, type.getRestType(), live);
+                    if (!Boolean.TRUE.equals(policy.importFor(typeName, candidate.name(), live.getOid()))) {
+                        continue;
+                    }
+                    DeployObject sameName = unplaced.get(typeName + "/" + candidate.name());
+                    if (sameName != null) {
+                        warn(candidate.label() + " (" + live.getOid() + ") is on the server, and "
+                                + sameName.objectPath() + " describes an object of that name the server does not "
+                                + "hold under its OID. It is not imported: give the file the server's OID, or "
+                                + "rename one of the two.");
+                        continue;
+                    }
+                    candidates.put(live.getOid(), candidate);
+                }
             }
         }
-        listedTypes = listedInFull;
-        LOG.debug("pull: {} managed object(s), listed {}, {} candidate(s)", managed.size(), listedTypes,
-                candidates.size());
+        LOG.debug("pull: {} object(s) in the run, {} candidate(s), whole tree: {}", units.size(), candidates.size(),
+                wholeTree);
 
-        RemainderWriter writer = new RemainderWriter(prismContext);
+        ImportWriter writer = new ImportWriter(prismContext);
         ManagedFileEditor editor = new ManagedFileEditor(prismContext);
         // Only the apply rules of the policy matter here, for the items it marks never; the rest is deploy's.
         StrategyOptions.Resolved baseline = new StrategyOptions.Resolved(DiffEngine.Scope.PRESENT,
                 DiffEngine.EquivalencePlan.auto(), DiffEngine.MultiValueStrategy.replaceAll(), false);
-        Map<String, File> existing = layout.existing();
-        Set<String> settled = new HashSet<>();
         List<Change> changes = new ArrayList<>();
         List<Candidate> ordered = new ArrayList<>(candidates.values());
         ordered.sort(Comparator.comparing((Candidate c) -> c.typeName).thenComparing(Candidate::name)
                 .thenComparing(Candidate::oid));
         int unchanged = 0;
         for (Candidate candidate : ordered) {
-            String oid = candidate.oid();
-            File current = existing.get(oid);
-            if (schemaOids.contains(oid)) {
-                LOG.debug("pull: {} is an extension schema of the tree; no remainder", candidate.label());
-                settled.add(oid);
+            if (candidate.managed == null && schemaOids.contains(candidate.oid())) {
                 continue;
             }
-            Boolean wanted = policy.remainderFor(candidate.typeName, candidate.name(), oid);
-            boolean covered = (candidate.managed != null) ? !Boolean.FALSE.equals(wanted) : Boolean.TRUE.equals(wanted);
-            if (!covered && candidate.managed == null) {
-                // Left for the sweep below, which removes a file the policy no longer asks for.
-                LOG.debug("pull: {} remainder={}; no file", candidate.label(), wanted);
-                continue;
-            }
-            if (index != null) {
-                List<File> elsewhere = index.outside(run, candidate.typeName, oid, candidate.name());
-                if (!elsewhere.isEmpty()) {
-                    note("note: " + candidate.label() + " has " + elsewhere.size() + " file(s) outside this run ("
-                            + relativeAll(index, elsewhere) + "); pull them together to update it.");
-                    settled.add(oid);
-                    continue;
-                }
-            }
-            if (covered) {
-                // An object the policy keeps out of the remainder still has its managed files brought up to date;
-                // its old remainder file is left to the sweep.
-                settled.add(oid);
-            }
-            List<Change> objectChanges =
-                    changesOf(prismContext, writer, editor, layout, baseline, candidate, covered ? current : null, covered);
+            List<Change> objectChanges = changesOf(prismContext, writer, editor, baseline, candidate);
             if (objectChanges == null) {
                 continue;
             }
@@ -326,17 +334,7 @@ public class PullCommand implements Callable<Integer> {
             }
             changes.addAll(objectChanges);
         }
-        for (Map.Entry<String, File> entry : existing.entrySet()) {
-            if (settled.contains(entry.getKey())) {
-                continue;
-            }
-            String reason = staleReason(prismContext, index, run, listedTypes, candidates, entry.getKey(),
-                    entry.getValue());
-            if (reason != null) {
-                changes.add(new Change(entry.getValue(), read(entry.getValue()), null, reason));
-            }
-        }
-        Integer exit = finish(layout, client, changes, unchanged);
+        Integer exit = finish(client, changes, unchanged);
         if (!dryRun) {
             markPulled(prismContext, client);
         }
@@ -344,11 +342,12 @@ public class PullCommand implements Callable<Integer> {
     }
 
     /**
-     * The server's copy of a managed object, by its OID or else by type and name; {@code null}, with a note,
-     * when the server does not hold it (yet) or holds more than one of that name.
+     * The server's copy of an object of the run, by its OID or else by type and name; {@code null}, with a note,
+     * when the server does not hold it or holds more than one of that name — then the unit is added to
+     * {@code unplaced} under its type and name.
      */
-    private Candidate findManaged(PrismContext prismContext, MidpointRestClient client, DeployObject unit)
-            throws Exception {
+    private Candidate findOnServer(PrismContext prismContext, MidpointRestClient client, DeployObject unit,
+            Map<String, DeployObject> unplaced) throws Exception {
         PrismObject<? extends Objectable> desired = unit.object();
         Class<?> clazz = desired.getCompileTimeClass();
         ObjectTypes type = ObjectTypes.getObjectTypeIfKnown(clazz);
@@ -366,12 +365,15 @@ public class PullCommand implements Callable<Integer> {
                 warn(unit.objectPath() + " has no OID and the server holds " + byName.size() + " objects of that "
                         + "name; give the file the OID of the one it describes.");
                 failed = true;
+                unplaced.put(clazz.getSimpleName() + "/" + unit.name(), unit);
                 return null;
             }
             live = byName.isEmpty() ? null : byName.get(0);
         }
         if (live == null) {
-            note("note: " + unit.objectPath() + " is not on the server; nothing to pull for it.");
+            note("note: " + unit.objectPath() + " is not on the server (deleted there, or not deployed yet); its "
+                    + "file(s) stay as they are.");
+            unplaced.put(clazz.getSimpleName() + "/" + unit.name(), unit);
             return null;
         }
         Candidate candidate = new Candidate(clazz.getSimpleName(), type.getRestType(), live);
@@ -380,15 +382,13 @@ public class PullCommand implements Callable<Integer> {
     }
 
     /**
-     * The changes pull makes for {@code candidate}: its managed files brought in line with the server, and its
-     * remainder file written, renamed or removed. Empty when everything is as it should be; {@code null} when the
-     * object is left as it is — a conflict, or a managed file that cannot be edited — which fails the run.
-     *
-     * @param covered whether the object keeps a remainder file at all
+     * The changes pull makes for {@code candidate}: the run's files of it brought in line with the server, and
+     * with {@code --import} what no file of the tree declares added to its import file. Empty when everything is
+     * as it should be; {@code null} when the object is left as it is — a conflict, or a file that cannot be
+     * edited — which fails the run.
      */
-    private List<Change> changesOf(PrismContext prismContext, RemainderWriter writer, ManagedFileEditor editor,
-            RemainderLayout layout, StrategyOptions.Resolved baseline, Candidate candidate, File current,
-            boolean covered) throws IOException {
+    private List<Change> changesOf(PrismContext prismContext, ImportWriter writer, ManagedFileEditor editor,
+            StrategyOptions.Resolved baseline, Candidate candidate) throws IOException {
         String oid = candidate.oid();
         ApplyRules apply = policy.resolveFor(candidate.typeName, candidate.name(), oid, baseline).apply;
         Exclusions.Stripped stripped = Exclusions.strip(candidate.live, apply);
@@ -398,56 +398,57 @@ public class PullCommand implements Callable<Integer> {
         }
         List<Change> changes = new ArrayList<>();
         try {
-            PrismObject<? extends Objectable> managed = null;
-            if (candidate.managed != null) {
-                ObjectSplitter.Split before = ObjectSplitter.split(stripped.object(), candidate.managed.object());
-                if (!before.conflicts().isEmpty()) {
-                    for (String conflict : before.conflicts()) {
-                        warn(candidate.label() + ": " + conflict + ". Its files are left as they are; deploy the "
-                                + "tree or bring the file in line with the server, then pull again.");
-                    }
+            List<Fragment> inRun = (candidate.managed != null) ? candidate.managed.fragments() : List.of();
+            List<Fragment> outside = outsideFragments(prismContext, candidate, inRun);
+            if (outside == null) {
+                return refused();
+            }
+            if (inRun.isEmpty() && outside.isEmpty()) {
+                // An object the tree has no file for: written whole.
+                PrismObject<? extends Objectable> whole = ObjectSplitter.split(stripped.object(), null).remainder();
+                changes.add(new Change(layout.fileFor(candidate.typeName, candidate.name(), oid), null,
+                        writer.text(whole), "not in the tree yet"));
+                return changes;
+            }
+            List<Fragment> all = new ArrayList<>(inRun);
+            all.addAll(outside);
+            ObjectSplitter.Split before = ObjectSplitter.split(stripped.object(), FragmentUnion.of(all));
+            if (!before.conflicts().isEmpty()) {
+                for (String conflict : before.conflicts()) {
+                    warn(candidate.label() + ": " + conflict + ". Its files are left as they are; deploy the "
+                            + "tree or bring the file in line with the server, then pull again.");
+                }
+                return refused();
+            }
+            ManagedProjection.Skip skip = new ManagedProjection.Skip(apply, Set.copyOf(stripped.incompletePaths()));
+            List<Fragment> current = new ArrayList<>();
+            for (Fragment fragment : inRun) {
+                Fragment result = edit(prismContext, editor, candidate, fragment, stripped.object(), skip, changes);
+                if (result == null) {
                     return refused();
                 }
-                ManagedProjection.Skip skip = new ManagedProjection.Skip(apply, Set.copyOf(stripped.incompletePaths()));
-                List<Fragment> edited = new ArrayList<>();
-                for (Fragment fragment : candidate.managed.fragments()) {
-                    Fragment result = edit(prismContext, editor, candidate, fragment, stripped.object(), skip, changes);
-                    if (result == null) {
-                        return refused();
-                    }
-                    edited.add(result);
-                }
-                managed = FragmentUnion.of(edited);
+                current.add(result);
             }
-            ObjectSplitter.Split split = ObjectSplitter.split(stripped.object(), managed);
+            current.addAll(outside);
+            ObjectSplitter.Split split = ObjectSplitter.split(stripped.object(), FragmentUnion.of(current));
             if (!split.drift().isEmpty()) {
                 note("note: " + candidate.label() + ": the tree's files differ from the server at "
                         + String.join(", ", split.drift()) + ", which pull leaves as they are (a policy apply rule, "
-                        + "or a reference written as a filter).");
+                        + "a reference written as a filter" + (outside.isEmpty() ? "" : ", or a file outside this run")
+                        + ").");
             }
-            if (!covered) {
+            if (!split.hasContent()
+                    || Boolean.FALSE.equals(policy.importFor(candidate.typeName, candidate.name(), oid))) {
                 return changes;
             }
-            if (candidate.managed != null && !split.hasContent()) {
-                if (current != null) {
-                    changes.add(new Change(current, read(current), null, "the tree's files declare all of it"));
-                }
+            if (!importNew) {
+                LOG.debug("pull: {} holds {} on the server, which no file declares", candidate.label(),
+                        itemNames(split.remainder()));
+                withMore++;
                 return changes;
             }
-            String text = writer.text(split.remainder());
-            File target = layout.fileFor(candidate.typeName, candidate.name(), oid);
-            String before = (current != null) ? read(current) : null;
-            if (current != null && sameFile(current, target)) {
-                if (!text.equals(before)) {
-                    changes.add(new Change(target, before, text, null));
-                }
-            } else if (current != null) {
-                changes.add(new Change(target, null, text, "renamed on the server"));
-                changes.add(new Change(current, before, null, "renamed on the server"));
-            } else {
-                changes.add(new Change(target, null, text, null));
-            }
-            return changes;
+            return addMissing(prismContext, writer, editor, candidate, current, split.remainder(), changes)
+                    ? changes : refused();
         } catch (com.evolveum.midpoint.util.exception.SchemaException e) {
             warn(candidate.label() + ": " + e.getMessage());
             return refused();
@@ -455,7 +456,143 @@ public class PullCommand implements Callable<Integer> {
     }
 
     /**
-     * Bring one managed file in line with the server, adding its change to {@code changes}: the file as it reads
+     * The tree's files of {@code candidate} that the run does not hold, read but never edited: what they declare
+     * is not missing from the tree. With {@code --import}, the object's file in the import folder counts even
+     * when it lies outside the tree. {@code null}, with a warning, when one cannot be read.
+     */
+    private List<Fragment> outsideFragments(PrismContext prismContext, Candidate candidate, List<Fragment> inRun) {
+        List<File> files = new ArrayList<>();
+        if (index != null) {
+            files.addAll(index.outside(run, candidate.typeName, candidate.oid(), candidate.name()));
+        }
+        File importFile = imported.get(candidate.oid());
+        if (importFile != null && !holds(files, importFile)) {
+            boolean ownFile = false;
+            for (Fragment fragment : inRun) {
+                ownFile |= sameFile(fragment.sourceFile(), importFile);
+            }
+            if (!ownFile) {
+                files.add(importFile);
+            }
+        }
+        List<Fragment> fragments = new ArrayList<>();
+        for (File file : files) {
+            try {
+                PrismObject<? extends Objectable> object = prismContext.parseObject(file);
+                if (object.getCompileTimeClass() == null
+                        || !object.getCompileTimeClass().getSimpleName().equals(candidate.typeName)) {
+                    warn(candidate.label() + ": " + shown(file) + " does not read as a " + candidate.typeName
+                            + "; the object is left as it is.");
+                    return null;
+                }
+                fragments.add(Fragment.of(object, file));
+            } catch (Exception e) {
+                warn(candidate.label() + ": its file " + shown(file) + ", outside this run, cannot be read ("
+                        + e.getMessage() + "); the object is left as it is.");
+                return null;
+            }
+        }
+        return fragments;
+    }
+
+    /**
+     * Put {@code missing} — what the server holds of {@code candidate} and no file declares — into the object's
+     * import file: added to the file when the tree has it, written as a new one otherwise.
+     *
+     * @param current the object's files as they read now, the run's edits made
+     * @return {@code false}, with a warning, when the file cannot take it
+     */
+    private boolean addMissing(PrismContext prismContext, ImportWriter writer, ManagedFileEditor editor,
+            Candidate candidate, List<Fragment> current, PrismObject<? extends Objectable> missing,
+            List<Change> changes) throws IOException, com.evolveum.midpoint.util.exception.SchemaException {
+        String reason = "added " + itemNames(missing);
+        File existing = imported.get(candidate.oid());
+        File target = (existing != null) ? existing
+                : layout.fileFor(candidate.typeName, candidate.name(), candidate.oid());
+        Fragment own = null;
+        for (Fragment fragment : current) {
+            if (sameFile(fragment.sourceFile(), target)) {
+                own = fragment;
+            }
+        }
+        if (own == null) {
+            if (target.exists()) {
+                warn(candidate.label() + ": " + shown(target) + " is in the way: it is where what the tree lacks of "
+                        + "the object would go, and it does not describe that object.");
+                return false;
+            }
+            changes.add(new Change(target, null, writer.text(missing), reason));
+            return true;
+        }
+        int at = -1;
+        for (int i = 0; i < changes.size(); i++) {
+            if (sameFile(changes.get(i).file(), target)) {
+                at = i;
+            }
+        }
+        if (at < 0) {
+            String refusal = uncommitted(target);
+            if (refusal != null) {
+                warn(candidate.label() + ": " + shown(target) + " would change (" + reason + "), but " + refusal + ".");
+                return false;
+            }
+        }
+        String before = (at >= 0) ? changes.get(at).before() : read(target);
+        String text = (at >= 0) ? changes.get(at).text() : before;
+        PrismObject<? extends Objectable> toAdd = missing.clone();
+        if (own.object().getValue().findItem(com.evolveum.midpoint.xml.ns._public.common.common_3.ObjectType.F_NAME)
+                != null) {
+            // The name only says which object a new file is; this one says so already, in its own words.
+            toAdd.getValue().removeProperty(com.evolveum.midpoint.xml.ns._public.common.common_3.ObjectType.F_NAME);
+        }
+        ManagedFileEditor.Result result;
+        try {
+            result = editor.insert(text, own.object(), toAdd);
+        } catch (ManagedFileEditor.Refused e) {
+            warn(candidate.label() + ": " + shown(target) + " is left as it is: " + e.getMessage() + ". Add "
+                    + itemNames(missing) + " by hand, or move the file out of " + shown(layout.root())
+                    + " to have a new one written.");
+            return false;
+        }
+        if (result.text().equals(text)) {
+            return true;
+        }
+        Change change = new Change(target, before, result.text(),
+                (at >= 0 && changes.get(at).reason() != null) ? changes.get(at).reason() + "; " + reason : reason);
+        if (at >= 0) {
+            changes.set(at, change);
+        } else {
+            changes.add(change);
+        }
+        return true;
+    }
+
+    /** The top-level items of {@code object} other than its name, as one short phrase. */
+    private static String itemNames(PrismObject<? extends Objectable> object) {
+        List<String> names = new ArrayList<>();
+        for (com.evolveum.midpoint.prism.Item<?, ?> item : object.getValue().getItems()) {
+            String name = item.getElementName().getLocalPart();
+            if (!"name".equals(name)) {
+                names.add(name);
+            }
+        }
+        if (names.size() > 4) {
+            return String.join(", ", names.subList(0, 4)) + " and " + (names.size() - 4) + " more";
+        }
+        return String.join(", ", names);
+    }
+
+    private static boolean holds(List<File> files, File file) {
+        for (File one : files) {
+            if (sameFile(one, file)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Bring one file of the run in line with the server, adding its change to {@code changes}: the file as it reads
      * afterwards, or {@code null} — with a warning — when it cannot be edited.
      */
     private Fragment edit(PrismContext prismContext, ManagedFileEditor editor, Candidate candidate, Fragment fragment,
@@ -537,31 +674,6 @@ public class PullCommand implements Callable<Integer> {
     }
 
     /**
-     * Why a remainder file nothing in this run wanted should go, or {@code null} to leave it: removed when the
-     * object is gone from a type this run listed in full, or when no file of the tree manages it and the policy
-     * no longer asks for it. A file of an object this run cannot judge — managed by files outside it, say — stays.
-     */
-    private String staleReason(PrismContext prismContext, TreeIndex index, TreeIndex.Run run, List<String> listedTypes,
-            Map<String, Candidate> candidates, String oid, File file) {
-        String typeName = file.getParentFile().getName();
-        Candidate candidate = candidates.get(oid);
-        if (candidate != null) {
-            return "the policy no longer asks for it";
-        }
-        if (listedTypes.contains(typeName)) {
-            return "gone from the server";
-        }
-        if (index == null) {
-            return null;
-        }
-        String name = remainderName(file);
-        if (!index.outside(run, typeName, oid, name).isEmpty()) {
-            return null;
-        }
-        return Boolean.TRUE.equals(policy.remainderFor(typeName, name, oid)) ? null : "the policy no longer asks for it";
-    }
-
-    /**
      * Record on the server that this tree is pulled from it, so that a deploy there refuses to undo an edit made
      * on the server that the tree has not taken in. Without the state table nothing can be recorded, and a deploy
      * cannot tell the tree's changes from the server's; that is said rather than left to be found out.
@@ -602,41 +714,34 @@ public class PullCommand implements Callable<Integer> {
     }
 
     /** Write (or with {@code --dry-run}, show) the changes, and report. */
-    private Integer finish(RemainderLayout layout, MidpointRestClient client, List<Change> changes, int unchanged)
-            throws IOException {
-        int written = 0;
-        int removed = 0;
+    private Integer finish(MidpointRestClient client, List<Change> changes, int unchanged) throws IOException {
+        int added = 0;
         for (Change change : changes) {
             String shown = shown(change.file());
             if (dryRun) {
                 System.out.println(diffOf(shown, change));
-            } else if (change.text() == null) {
-                Files.deleteIfExists(change.file().toPath());
-                File typeDir = change.file().getParentFile();
-                String[] left = typeDir.list();
-                if (left != null && left.length == 0) {
-                    Files.deleteIfExists(typeDir.toPath());
-                }
             } else {
                 write(change.file(), change.text());
             }
-            if (change.text() == null) {
-                removed++;
-            } else {
-                written++;
+            if (change.before() == null) {
+                added++;
             }
             if (!quiet) {
-                String verb = (change.text() == null) ? "remove" : (change.before() == null ? "add" : "update");
+                String verb = (change.before() == null) ? "add" : "update";
                 verb = dryRun ? "would " + verb : verb + (verb.endsWith("e") ? "d" : "ed");
                 System.err.println("  " + String.format("%-13s", verb) + shown
                         + ((change.reason() != null) ? "  (" + change.reason() + ")" : ""));
             }
         }
+        if (withMore > 0) {
+            note("note: the server holds more of " + withMore + " object(s) than the tree's files declare; "
+                    + "'midgie pull --import' brings it in" + (debug || trace ? "." : " (-v names the items)."));
+        }
         if (!quiet) {
             System.err.println("midgie: pull from " + client.host() + ": " + (dryRun ? "would write " : "wrote ")
-                    + written + " file(s), " + (dryRun ? "would remove " : "removed ") + removed + "; "
-                    + unchanged + " object(s) unchanged" + (skipped > 0 ? ", " + skipped + " left as they were" : "")
-                    + " — remainder in " + layout.root());
+                    + changes.size() + " file(s)" + (added > 0 ? ", " + added + " of them new in "
+                    + shown(layout.root()) : "") + "; " + unchanged + " object(s) unchanged"
+                    + (skipped > 0 ? ", " + skipped + " left as they were" : ""));
         }
         if (failed) {
             return EXIT_ERROR;
@@ -646,10 +751,8 @@ public class PullCommand implements Callable<Integer> {
 
     private static String diffOf(String shown, Change change) {
         String before = (change.before() != null) ? change.before() : "";
-        String after = (change.text() != null) ? change.text() : "";
-        String header = "--- " + (change.before() != null ? shown : "/dev/null") + "\n+++ "
-                + (change.text() != null ? shown : "/dev/null") + "\n";
-        String diff = TextDiff.unified(before, after, 3);
+        String header = "--- " + (change.before() != null ? shown : "/dev/null") + "\n+++ " + shown + "\n";
+        String diff = TextDiff.unified(before, change.text(), 3);
         if (diff == null) {
             return header + "  (too long to show here; pull without --dry-run and use git diff)\n";
         }
@@ -682,29 +785,6 @@ public class PullCommand implements Callable<Integer> {
             }
         }
         throw new IllegalArgumentException("no object type " + typeName);
-    }
-
-    /** The object name a remainder file declares, or {@code null} when it cannot be read. */
-    private static String remainderName(File file) {
-        try {
-            Element root = Io.parseXmlFile(file).getDocumentElement();
-            for (org.w3c.dom.Node child = root.getFirstChild(); child != null; child = child.getNextSibling()) {
-                if (child instanceof Element element && "name".equals(element.getLocalName())) {
-                    return element.getTextContent().strip();
-                }
-            }
-        } catch (RuntimeException e) {
-            LOG.debug("pull: cannot read the name in {}: {}", file, e.getMessage());
-        }
-        return null;
-    }
-
-    private static String relativeAll(TreeIndex index, List<File> files) {
-        List<String> shown = new ArrayList<>();
-        for (File file : files) {
-            shown.add(index.relative(file));
-        }
-        return String.join(", ", shown);
     }
 
     /** {@code file} relative to the working directory when it lies beneath it, as git shows it. */

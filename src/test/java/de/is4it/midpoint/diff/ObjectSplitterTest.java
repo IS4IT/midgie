@@ -100,7 +100,7 @@ class ObjectSplitterTest {
         Item<?, ?> loggers = split.remainder().findItem(ItemPath.create("logging", "classLogger"));
         assertNotNull(loggers);
         assertEquals(2, loggers.getValues().size(), "p.one's appender, and all of p.two");
-        String text = new RemainderWriter(prismContext).text(split.remainder());
+        String text = new ImportWriter(prismContext).text(split.remainder());
         assertTrue(text.contains("<package>p.one</package>") && text.contains("<appender>A</appender>"), text);
         assertFalse(text.contains("<level>DEBUG</level>"), "the file declares p.one's level: " + text);
         assertFalse(text.contains(" id=\""), "no container ids in a tree file: " + text);
@@ -202,7 +202,7 @@ class ObjectSplitterTest {
     private static void assertRebuilds(PrismObject<? extends Objectable> live, PrismObject<? extends Objectable> managed,
             PrismObject<? extends Objectable> remainder) throws Exception {
         PrismObject<? extends Objectable> written =
-                prismContext.parseObject(new RemainderWriter(prismContext).text(remainder));
+                prismContext.parseObject(new ImportWriter(prismContext).text(remainder));
         PrismObject<? extends Objectable> union = FragmentUnion.of(List.of(
                 Fragment.of(managed, new File("managed.xml")), Fragment.of(written, new File("remainder.xml"))));
         PrismObject<? extends Objectable> expected = live.clone();

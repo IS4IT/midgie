@@ -7,7 +7,6 @@ package de.is4it.midpoint.diff;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.text.Normalizer;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,13 +14,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Where {@code pull} keeps each object's remainder: {@code <remainder>/<Type>/<name>.<oid>.xml}, one folder per
- * object type, one file per object, named as the GUI shows the object and made unique by its OID.
+ * Where {@code pull --import} puts what the tree does not hold yet: {@code <import-dir>/<Type>/<name>.<oid>.xml},
+ * one folder per object type, one file per object, named as the GUI shows the object and made unique by its OID.
  *
- * <p>An object is found by its OID alone ({@code *.<oid>.xml}), never by the name part: a rename on the server
- * then turns into a file rename rather than into a second file beside the first.
+ * <p>The folder is only where new files land. Once written, a file is a tree file like any other: it may be
+ * edited, moved or split, and pull finds the object by what the file declares, not by where it lies. A file
+ * still in the folder is found by its OID alone ({@code *.<oid>.xml}), never by the name part, so an object
+ * renamed on the server keeps the file it has.
  */
-final class RemainderLayout {
+final class ImportLayout {
 
     /** Long enough to tell names apart in a listing, short enough for every file system once the OID is added. */
     private static final int MAX_NAME_LENGTH = 80;
@@ -32,7 +33,7 @@ final class RemainderLayout {
 
     private final File root;
 
-    RemainderLayout(File root) {
+    ImportLayout(File root) {
         this.root = root;
     }
 
@@ -45,17 +46,11 @@ final class RemainderLayout {
         return new File(new File(root, typeName), safeName(name) + "." + oid + ".xml");
     }
 
-    /** Whether {@code file} lies in the remainder folder. */
-    boolean contains(File file) {
-        Path folder = canonical(root);
-        return canonical(file).startsWith(folder);
-    }
-
     /**
-     * Every remainder file there is, by OID. A file in the folder that does not follow the naming scheme is not
-     * pull's, and is left out.
+     * Every file in the folder that follows the naming scheme, by OID.
      *
-     * @throws IOException when a type folder cannot be listed — pull would then miss a file it should delete
+     * @throws IOException when a type folder cannot be listed — pull would then write a second file for an
+     *                     object that has one
      */
     Map<String, File> existing() throws IOException {
         Map<String, File> files = new LinkedHashMap<>();
@@ -83,7 +78,7 @@ final class RemainderLayout {
         return files;
     }
 
-    /** The OID a remainder file's name carries, or {@code null} when it does not follow the scheme. */
+    /** The OID an import file's name carries, or {@code null} when it does not follow the scheme. */
     static String oidOf(File file) {
         Matcher matcher = FILE_NAME.matcher(file.getName());
         return matcher.matches() ? matcher.group(2).toLowerCase() : null;
@@ -112,13 +107,5 @@ final class RemainderLayout {
             result = "_" + result;
         }
         return result;
-    }
-
-    private static Path canonical(File file) {
-        try {
-            return file.getCanonicalFile().toPath();
-        } catch (IOException e) {
-            return file.getAbsoluteFile().toPath().normalize();
-        }
     }
 }
