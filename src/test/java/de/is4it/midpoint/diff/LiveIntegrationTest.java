@@ -960,6 +960,50 @@ class LiveIntegrationTest {
     }
 
     @Test
+    void pullPurgeKeepsTheFileOfAnObjectThatWasRenamedOnTheServer(@TempDir Path dir) throws Exception {
+        assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
+        String renamedTo = COMBO_NAME + "-renamed";
+        deleteByName("roles", COMBO_NAME);
+        deleteByName("roles", renamedTo);
+        assertEquals(0, run("init", "--create-state", "--url", HOST, "-u", USER, "-p", PASSWORD).exit);
+
+        // A file without an OID is found on the server by its name alone.
+        Path tree = Files.createDirectories(dir.resolve("tree"));
+        Path file = tree.resolve("role.xml");
+        Files.writeString(file, role(null, COMBO_NAME, "v1"), StandardCharsets.UTF_8);
+        assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
+        commit(tree, "tree");
+        assertEquals(0, run("deploy", tree.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
+                "--no-rollback-plan").exit);
+        String query = "<query xmlns=\"http://prism.evolveum.com/xml/ns/public/query-3\">"
+                + "<filter><equal><path>name</path><value>" + COMBO_NAME + "</value></equal></filter></query>";
+        java.util.regex.Matcher created = java.util.regex.Pattern.compile("oid=\"([0-9a-fA-F-]{36})\"")
+                .matcher(client.searchObjects("roles", query));
+        assertTrue(created.find(), "the deploy created the role");
+        String oid = created.group(1);
+
+        // Renamed in the GUI: by name the role is gone, by the OID it was deployed as it is still there.
+        Path side = dir.resolve("side.xml");
+        Files.writeString(side, role(oid, renamedTo, "v1"), StandardCharsets.UTF_8);
+        assertEquals(0, run("deploy", side.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
+                "--no-rollback-plan").exit);
+
+        CliResult kept = run("pull", tree.toString(), "--purge", "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, kept.exit, kept.out + kept.err);
+        assertTrue(Files.exists(file), "renamed is not deleted: " + kept.err);
+        assertTrue(kept.err.contains("under another name") && kept.err.contains(renamedTo)
+                && kept.err.contains(oid), kept.err);
+
+        // Deleted for real: nothing holds that OID any more, and the file goes.
+        client.deleteObject("roles", oid);
+        CliResult purged = run("pull", tree.toString(), "--purge", "--url", HOST, "-u", USER, "-p", PASSWORD);
+        assertEquals(0, purged.exit, purged.out + purged.err);
+        assertFalse(Files.exists(file), purged.err);
+
+        deleteByName("roles", renamedTo);
+    }
+
+    @Test
     void pullEditsOnlyTheLinesOfAnItemTheServerChanged(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();

@@ -239,6 +239,12 @@ public class DeployCommand implements Callable<Integer> {
     private final Set<DeployObject> appliedUnits = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     // The OID each written object ended up under, for the rollback plan's record of its state rows.
     private final Map<DeployObject, String> writtenOids = new IdentityHashMap<>();
+    /**
+     * The OID each object goes by on the server, written or not: for a file without one, the OID of the object
+     * its name matched or the one a create was given. The file rows record it, so that a later run can tell an
+     * object deleted on the server from one renamed there.
+     */
+    private final Map<DeployObject, String> serverOids = new IdentityHashMap<>();
 
     /** Set when last-applied cannot be recovered at all, so no comparison this run means anything. */
     private boolean detectionBroken;
@@ -1228,7 +1234,7 @@ public class DeployCommand implements Callable<Integer> {
             return new StateRows(applied, new SyncState.Changes(), byUnit, List.of());
         }
         List<String> notes = new ArrayList<>();
-        SyncState.Changes changes = tracking.files.changesAfter(applied, consumed, notApplied, notes);
+        SyncState.Changes changes = tracking.files.changesAfter(applied, consumed, notApplied, serverOids, notes);
         for (String line : notes) {
             note("note: " + line + ".");
         }
@@ -1562,9 +1568,15 @@ public class DeployCommand implements Callable<Integer> {
                         continue;
                     }
                 }
+                if (outcome.oid != null) {
+                    serverOids.put(unit, outcome.oid);
+                }
                 if (!preview && (action == Reconciler.Action.CREATE || action == Reconciler.Action.PATCH)) {
                     String affectedOid = reconciler.execute(outcome);
                     writtenOids.put(unit, (affectedOid != null) ? affectedOid : outcome.oid);
+                    if (affectedOid != null) {
+                        serverOids.put(unit, affectedOid);
+                    }
                     if (rollback != null) {
                         rollback.recordApplied(action, outcome, affectedOid, unit.identityLabel());
                     }

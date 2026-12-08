@@ -119,7 +119,7 @@ midgie pull . --purge
 - **Nothing is uncommitted** in the tree. `git status` after the pull shows exactly what was deleted, and `git checkout` brings it back.
 - **The server tracks the tree** (`midgie init --create-state`). An object deleted on the server and one you have not deployed yet look the same from here: neither is on the server. The record of what this tree deployed there tells them apart, and **only an object with such a record has its files deleted**. A file you wrote yesterday for a role that does not exist yet stays, with a note. So does everything when you pull from the wrong server by mistake: nothing in the tree was deployed there.
 
-A file without an OID is looked up by name, and a rename on the server looks like a deletion. The record holds the OID the object was deployed as, so `pull` checks by that: a renamed object keeps its file, with a warning naming the new name.
+A file without an OID is looked up by name, and a rename on the server looks like a deletion. The record holds the OID the object was deployed as, so `pull` checks by that: a renamed object keeps its file, with a warning naming the new name. Where the record holds no OID — the file was last deployed by an earlier midgie — the file stays too, until one more deploy has recorded it.
 
 Files of the same object in another profile's folder — another stage's part of it — are not in the run and are not touched: that an object is gone from dev says nothing about prod.
 

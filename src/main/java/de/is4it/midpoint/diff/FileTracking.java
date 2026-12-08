@@ -241,9 +241,12 @@ final class FileTracking {
      * removed for files that are gone and whose content an applied object has dealt with ({@code consumed}),
      * and earlier versions' tree rows it now covers — unless a file under one belongs to an object that was
      * not applied ({@code notApplied}), which may still need that row to recover what it last applied.
+     *
+     * @param serverOids the OID an object goes by on the server where its files give none, as far as the run
+     *                   learned it; recorded with the row
      */
     SyncState.Changes changesAfter(List<DeployObject> units, Set<String> consumed, Set<String> notApplied,
-            List<String> notes) {
+            Map<DeployObject, String> serverOids, List<String> notes) {
         SyncState.Changes changes = new SyncState.Changes();
         String now = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         List<String> uncommitted = new ArrayList<>();
@@ -262,7 +265,11 @@ final class FileTracking {
                 FileRow existing = files.get(path);
                 String at = (existing != null && blob.equals(existing.blob()) && dirty == existing.dirty()
                         && existing.at() != null) ? existing.at() : now;
-                changes.set(keyOf(path), fileValue(blob, at, dirty, unit.oid()), labelOf(unit));
+                String oid = (unit.oid() != null && !unit.oid().isBlank()) ? unit.oid() : serverOids.get(unit);
+                if (oid == null && existing != null) {
+                    oid = existing.oid(); // learned by an earlier run; this one did not look the object up
+                }
+                changes.set(keyOf(path), fileValue(blob, at, dirty, oid), labelOf(unit));
             }
         }
         if (!uncommitted.isEmpty()) {
