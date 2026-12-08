@@ -457,7 +457,8 @@ final class NaturalKeys {
             return null;
         }
         String text = keyText(container, value);
-        return text.contains("?") ? null : text;
+        // A path is split at '/' and an entry's address cut at '[': a key holding either would break both.
+        return (text.contains("?") || text.contains("/") || text.contains("[") || text.contains("]")) ? null : text;
     }
 
     /** The key's constituents and their values, {@code kind=GENERIC, intent=myitTask}. */
@@ -471,7 +472,8 @@ final class NaturalKeys {
         for (QName constituent : constituents) {
             Item<?, ?> item = value.findItem(ItemPath.create(constituent));
             Object real = (item != null && item.getValues().size() == 1) ? item.getRealValue() : null;
-            String text = (real != null) ? String.valueOf(real) : "?";
+            // A type is known by its name; its namespace would only bury it.
+            String text = (real instanceof QName name) ? name.getLocalPart() : (real != null) ? String.valueOf(real) : "?";
             parts.add(constituent.getLocalPart() + "=" + (text.length() > 80 ? text.substring(0, 80) + "…" : text));
         }
         return String.join(", ", parts);

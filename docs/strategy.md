@@ -72,7 +72,7 @@ Scoped to the container that needs it rather than to the whole object — the sa
 
 The midPoint schema declares an `a:naturalKey` for these containers (`panel` → `identifier`,
 `objectDetailsPage` → `type`, and ~100 more), so prism matches your id-less fragment against the live values
-by key and emits a single deep delta — e.g. `replace …/objectDetailsPage[84]/panel[284]/displayOrder` —
+by key and emits a single deep delta — shown as `replace …/objectDetailsPage[type=UserType]/panel[identifier=basic]/displayOrder`, and sent addressing the entries by the ids the server gave them —
 leaving sibling entries untouched — and, on a tracked tree, the items inside the panel that your file does not mention (see [Choosing a strategy](#choosing-a-strategy)). Your fragment only needs the key items plus what
 you manage:
 

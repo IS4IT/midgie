@@ -12,6 +12,7 @@ import com.evolveum.midpoint.prism.Objectable;
 import com.evolveum.midpoint.prism.PrismReferenceValue;
 import com.evolveum.midpoint.prism.PrismValue;
 import com.evolveum.midpoint.prism.PrismContext;
+import com.evolveum.midpoint.prism.PrismObject;
 import com.evolveum.midpoint.prism.delta.ItemDelta;
 import com.evolveum.midpoint.prism.delta.ObjectDelta;
 import com.evolveum.midpoint.schema.DeltaConvertor;
@@ -28,13 +29,22 @@ final class DeltaOutput {
     /** Render the delta in the requested {@code --format} (xml | json | summary). */
     static String render(PrismContext prismContext, ObjectDelta<? extends Objectable> delta, String format)
             throws SchemaException {
+        return render(prismContext, delta, format, null);
+    }
+
+    /**
+     * As {@link #render(PrismContext, ObjectDelta, String)}; the summary names a list entry by its natural key
+     * as {@code live}, the object the delta addresses, holds it.
+     */
+    static String render(PrismContext prismContext, ObjectDelta<? extends Objectable> delta, String format,
+            PrismObject<?> live) throws SchemaException {
         switch (format.toLowerCase()) {
             case "xml":
                 return toModificationXml(prismContext, delta);
             case "json":
                 return toModificationJson(prismContext, delta);
             case "summary":
-                return toSummary(delta);
+                return toSummary(delta, live);
             default:
                 throw new IllegalArgumentException("--format must be xml|json|summary, got: " + format);
         }
@@ -57,6 +67,11 @@ final class DeltaOutput {
 
     /** A human-readable, one-line-per-change list (or "No differences."), with the removed-value count. */
     static String toSummary(ObjectDelta<? extends Objectable> delta) {
+        return toSummary(delta, null);
+    }
+
+    /** As {@link #toSummary(ObjectDelta)}, naming each list entry by its natural key as {@code live} holds it. */
+    static String toSummary(ObjectDelta<? extends Objectable> delta, PrismObject<?> live) {
         if (delta.isEmpty()) {
             return "No differences.";
         }
@@ -65,7 +80,7 @@ final class DeltaOutput {
             if (out.length() > 0) {
                 out.append('\n');
             }
-            out.append(operationLabel(mod)).append(' ').append(PathText.of(mod.getPath()));
+            out.append(operationLabel(mod)).append(' ').append(PathText.of(mod.getPath(), live));
             int removed = size(mod.getValuesToDelete());
             if (removed > 0) {
                 // Spell out the blast radius: "delete <path>" alone reads like one small change even when it
@@ -126,6 +141,10 @@ final class DeltaOutput {
      * midgie reports the blast radius but does not block; use {@code --dry-run} to inspect first.
      */
     static String removalWarning(ObjectDelta<? extends Objectable> delta) {
+        return removalWarning(delta, null);
+    }
+
+    static String removalWarning(ObjectDelta<? extends Objectable> delta, PrismObject<?> live) {
         int removed = removedValueCount(delta);
         if (removed == 0) {
             return null;
@@ -135,7 +154,7 @@ final class DeltaOutput {
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
             int count = size(mod.getValuesToDelete());
             if (count > 0) {
-                out.append("\n    - ").append(PathText.of(mod.getPath())).append(" (").append(count)
+                out.append("\n    - ").append(PathText.of(mod.getPath(), live)).append(" (").append(count)
                         .append(count == 1 ? " value" : " values").append(')');
             }
         }
@@ -148,6 +167,10 @@ final class DeltaOutput {
      * multi-line form, flattened, read {@code warning: WARNING: … object;     - subtype (1 value)} there.
      */
     static String removalLine(ObjectDelta<? extends Objectable> delta) {
+        return removalLine(delta, null);
+    }
+
+    static String removalLine(ObjectDelta<? extends Objectable> delta, PrismObject<?> live) {
         int removed = removedValueCount(delta);
         if (removed == 0) {
             return null;
@@ -156,7 +179,7 @@ final class DeltaOutput {
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
             int count = size(mod.getValuesToDelete());
             if (count > 0) {
-                paths.add(PathText.of(mod.getPath()) + " ×" + count);
+                paths.add(PathText.of(mod.getPath(), live) + " ×" + count);
             }
         }
         return "this change REMOVES " + removed + (removed == 1 ? " value" : " values") + " from the live object: "

@@ -294,7 +294,7 @@ public class DiffCommand implements Callable<Integer> {
                 }
             }
 
-            String payload = DeltaOutput.render(prismContext, result.delta(), format);
+            String payload = DeltaOutput.render(prismContext, result.delta(), format, result.live);
             if ("xml".equalsIgnoreCase(format)) {
                 // No server offline, so only the object itself can be named; its references stay bare OIDs.
                 OidComments names = new OidComments();

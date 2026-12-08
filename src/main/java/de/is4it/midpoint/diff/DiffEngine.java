@@ -286,7 +286,7 @@ public final class DiffEngine {
         // only midPoint having resolved a smart reference. Ahead of applyMerge because merge would otherwise
         // strip the delete side of a merge-designated reference path and leave nothing to pair the add with.
         List<String> smartReferenceWarnings = new ArrayList<>();
-        List<String> smartReferences = stripResolvedSmartReferences(delta, smartRefs, multiValue, desired,
+        List<String> smartReferences = stripResolvedSmartReferences(delta, smartRefs, multiValue, desired, live,
                 smartReferenceWarnings);
         smartReferences.addAll(nested.paths());
 
@@ -308,7 +308,7 @@ public final class DiffEngine {
         // would leak the ciphertext into the emitted PATCH, so drop those item deltas entirely and report
         // the paths. midPoint owns password rotation; a genuine password change must go through its own
         // credential API, not a blind PATCH of stale ciphertext.
-        List<String> protectedSkipped = stripProtectedValues(delta);
+        List<String> protectedSkipped = stripProtectedValues(delta, live);
 
         // An item the server marked incomplete was not sent, and "not sent" is not "empty". LiveLookup
         // re-reads such an object asking for those items; anything still incomplete here is something the
@@ -323,7 +323,7 @@ public final class DiffEngine {
         // The same for the merge fallbacks, which were collected before --scope present and the strips: an
         // item the desired object does not even mention was otherwise reported as "left as replace" while
         // nothing about it is sent.
-        mergeFallbacks = stillInDelta(mergeFallbacks, delta);
+        mergeFallbacks = stillInDelta(mergeFallbacks, delta, live);
 
         // Merge promises accrued (live-only) values survive. Under an id/natural-key-considering strategy,
         // prism can pair a live-only value with a desired value and edit it in place (a deep delta merge
@@ -343,8 +343,10 @@ public final class DiffEngine {
                 multiValue.isMergeActive() ? "merge" : "replace", delta.getModifications().size(),
                 DeltaOutput.removedValueCount(delta), mergeFallbacks, protectedSkipped, accruedInPlaceEdits,
                 inputWarnings.size(), smartReferences, equivalenceChoices);
-        return new DiffResult(delta, mergeFallbacks, protectedSkipped, accruedInPlaceEdits, inputWarnings,
-                smartReferences, equivalenceChoices, keyPairingDeclined, incompleteSkipped, keptNested);
+        DiffResult result = new DiffResult(delta, mergeFallbacks, protectedSkipped, accruedInPlaceEdits,
+                inputWarnings, smartReferences, equivalenceChoices, keyPairingDeclined, incompleteSkipped, keptNested);
+        result.live = live;
+        return result;
     }
 
     /**
@@ -772,7 +774,7 @@ public final class DiffEngine {
      */
     @SuppressWarnings({"unchecked", "rawtypes"}) // a replace of the item's own values, typed by construction
     private static List<String> stripResolvedSmartReferences(ObjectDelta<?> delta, SmartReferenceCheck check,
-            MultiValueStrategy multiValue, PrismObject<?> desired, List<String> warnings) {
+            MultiValueStrategy multiValue, PrismObject<?> desired, PrismObject<?> live, List<String> warnings) {
         List<String> paths = new ArrayList<>();
         List<ItemDelta<?, ?>> emptied = new ArrayList<>();
         Map<ItemDelta<?, ?>, ItemDelta<?, ?>> replaced = new LinkedHashMap<>();
@@ -797,7 +799,7 @@ public final class DiffEngine {
                     resolvedDesired.addAll(open);
                     takenLive.addAll(openLive);
                     if (openLive.size() < open.size()) {
-                        warnings.add("'" + PathText.of(mod.getPath()) + "' holds " + openLive.size() + " value(s) for "
+                        warnings.add("'" + PathText.of(mod.getPath(), live) + "' holds " + openLive.size() + " value(s) for "
                                 + open.size() + " filter(s), and which filter's resolution is missing cannot be "
                                 + "told offline, so none of them is sent; --smart-refs verify asks the server");
                     }
@@ -822,7 +824,7 @@ public final class DiffEngine {
             }
             resolvedDesired.forEach(mod::removeValueToAdd);
             takenLive.forEach(mod::removeValueToDelete);
-            paths.add(PathText.of(mod.getPath()));
+            paths.add(PathText.of(mod.getPath(), live));
             if (mod.isEmpty()) {
                 emptied.add(mod);
             }
@@ -994,7 +996,7 @@ public final class DiffEngine {
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
             if (isUnder(localNames(mod.getPath()), incomplete)) {
                 toRemove.add(mod);
-                skipped.add(PathText.of(mod.getPath()));
+                skipped.add(PathText.of(mod.getPath(), live));
             }
         }
         toRemove.forEach(delta::removeModification);
@@ -1026,13 +1028,13 @@ public final class DiffEngine {
      * (e.g. a password buried in an added assignment) are not detected here; those are rare and would need
      * a deep value walk — call this out in the docs rather than pretend it is handled.
      */
-    private static List<String> stripProtectedValues(ObjectDelta<?> delta) {
+    private static List<String> stripProtectedValues(ObjectDelta<?> delta, PrismObject<?> live) {
         List<String> skipped = new ArrayList<>();
         List<ItemDelta<?, ?>> toRemove = new ArrayList<>();
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
             if (isProtected(mod)) {
                 toRemove.add(mod);
-                skipped.add(PathText.of(mod.getPath()));
+                skipped.add(PathText.of(mod.getPath(), live));
             }
         }
         toRemove.forEach(delta::removeModification);
@@ -1173,7 +1175,7 @@ public final class DiffEngine {
         List<String> flagged = new ArrayList<>();
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
             if (accruedEditLevel(mod.getPath(), desired, live, multiValue) != null) {
-                flagged.add(PathText.of(mod.getPath()));
+                flagged.add(PathText.of(mod.getPath(), live));
             }
         }
         return flagged;
@@ -1463,13 +1465,13 @@ public final class DiffEngine {
     }
 
     /** The paths of {@code paths} that the delta still modifies. */
-    private static List<String> stillInDelta(List<String> paths, ObjectDelta<?> delta) {
+    private static List<String> stillInDelta(List<String> paths, ObjectDelta<?> delta, PrismObject<?> live) {
         if (paths.isEmpty()) {
             return paths;
         }
         Set<String> remaining = new java.util.HashSet<>();
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
-            remaining.add(PathText.of(mod.getPath()));
+            remaining.add(PathText.of(mod.getPath(), live));
         }
         return paths.stream().filter(remaining::contains).toList();
     }
@@ -1527,7 +1529,7 @@ public final class DiffEngine {
             }
             if (mod.getValuesToReplace() != null) {
                 // Kept for definition-less deltas, where cardinality cannot be read.
-                fallbacks.add(PathText.of(mod.getPath()));
+                fallbacks.add(PathText.of(mod.getPath(), live));
                 continue;
             }
             if (mod.getValuesToDelete() != null && !mod.getValuesToDelete().isEmpty()) {
@@ -1699,8 +1701,11 @@ public final class DiffEngine {
 
         /** A loud warning naming what the delta removes, or {@code null} when it removes nothing. */
         public String removalWarning() {
-            return DeltaOutput.removalWarning(delta);
+            return DeltaOutput.removalWarning(delta, live);
         }
+
+        /** The object the delta addresses, for naming its list entries by their keys; {@code null} if unknown. */
+        PrismObject<?> live;
 
         public ObjectDelta<? extends Objectable> delta() {
             return delta;

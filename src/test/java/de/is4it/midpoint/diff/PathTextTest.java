@@ -32,6 +32,51 @@ class PathTextTest {
     }
 
     @Test
+    void aListEntryIsNamedByItsKeyWhereTheObjectHoldsOne() throws Exception {
+        com.evolveum.midpoint.prism.PrismContext prismContext =
+                new com.evolveum.midpoint.schema.MidPointPrismContextFactory().createInitializedPrismContext();
+        com.evolveum.midpoint.prism.PrismObject<?> live = prismContext.parseObject(
+                "<systemConfiguration xmlns=\"" + NS + "\" oid=\"00000000-0000-0000-0000-000000000001\">"
+                + "<name>SystemConfiguration</name><logging>"
+                + "<classLogger id=\"8\"><level>DEBUG</level><package>org.example.mail</package></classLogger>"
+                + "<classLogger id=\"9\"><level>DEBUG</level><package>a/b[c]</package></classLogger>"
+                + "</logging></systemConfiguration>");
+        QName logging = new QName(NS, "logging");
+        QName classLogger = new QName(NS, "classLogger");
+        QName level = new QName(NS, "level");
+
+        assertEquals("logging/classLogger[package=org.example.mail]/level",
+                PathText.of(ItemPath.create(logging, classLogger, 8L, level), live));
+        assertEquals("logging/classLogger[9]/level", PathText.of(ItemPath.create(logging, classLogger, 9L, level), live),
+                "a key that holds a slash or a bracket would no longer split into segments: the number stays");
+        assertEquals("logging/classLogger[7]/level", PathText.of(ItemPath.create(logging, classLogger, 7L, level), live),
+                "an entry the object does not hold keeps its number");
+        assertEquals("logging/classLogger[8]/level", PathText.of(ItemPath.create(logging, classLogger, 8L, level), null));
+
+        com.evolveum.midpoint.prism.PrismObject<?> gui = prismContext.parseObject(
+                "<systemConfiguration xmlns=\"" + NS + "\" oid=\"00000000-0000-0000-0000-000000000001\">"
+                + "<name>SystemConfiguration</name><adminGuiConfiguration><objectDetails>"
+                + "<objectDetailsPage id=\"84\"><type>UserType</type><panel id=\"284\"><identifier>basic</identifier>"
+                + "</panel></objectDetailsPage></objectDetails></adminGuiConfiguration></systemConfiguration>");
+        assertEquals("adminGuiConfiguration/objectDetails/objectDetailsPage[type=UserType]/panel[identifier=basic]"
+                + "/displayOrder", PathText.of(ItemPath.create(new QName(NS, "adminGuiConfiguration"),
+                        new QName(NS, "objectDetails"), new QName(NS, "objectDetailsPage"), 84L, new QName(NS, "panel"),
+                        284L, new QName(NS, "displayOrder")), gui), "a type is named without its namespace");
+
+        // The change summary of a deploy names it the same way.
+        com.evolveum.midpoint.prism.PrismObject<?> desired = prismContext.parseObject(
+                "<systemConfiguration xmlns=\"" + NS + "\" oid=\"00000000-0000-0000-0000-000000000001\">"
+                + "<name>SystemConfiguration</name><logging>"
+                + "<classLogger><level>INFO</level><package>org.example.mail</package></classLogger>"
+                + "</logging></systemConfiguration>");
+        DiffEngine.DiffResult result = new DiffEngine(prismContext).diff(desired, live,
+                DiffEngine.EquivalencePlan.auto(), DiffEngine.Scope.PRESENT,
+                DiffEngine.MultiValueStrategy.of(true, java.util.List.of()), DiffEngine.SmartReferenceCheck.NEVER);
+        assertEquals("replace logging/classLogger[package=org.example.mail]/level",
+                DeltaOutput.toSummary(result.delta(), live));
+    }
+
+    @Test
     void aPathWithoutIdsIsItsNames() {
         assertEquals("activation/administrativeStatus",
                 PathText.of(ItemPath.create(new QName(NS, "activation"), new QName(NS, "administrativeStatus"))));

@@ -86,7 +86,7 @@ final class ReferenceCollector {
      * {@code libraryRef} can only be a function library, and is given that type.
      */
     static List<Reference> typedReferences(PrismObject<?> object) {
-        Walk walk = new Walk();
+        Walk walk = new Walk(object);
         object.accept(walk);
         List<Reference> references = new ArrayList<>();
         for (Reference reference : walk.found) {
@@ -101,7 +101,12 @@ final class ReferenceCollector {
     @SuppressWarnings({"rawtypes"}) // prism's accept() takes a raw Visitor, as midPoint uses it
     private static final class Walk implements Visitor, JaxbVisitor {
         final List<Reference> found = new ArrayList<>();
+        private final PrismObject<?> root;
         private String path = "";
+
+        Walk(PrismObject<?> root) {
+            this.root = root;
+        }
 
         @Override
         public void visit(Visitable visitable) {
@@ -148,8 +153,8 @@ final class ReferenceCollector {
             JaxbVisitable.visitPrismStructure(visitable, this);
         }
 
-        private static String pathOf(PrismValue value) {
-            return (value.getParent() instanceof Item<?, ?> item) ? PathText.of(item.getPath()) : "";
+        private String pathOf(PrismValue value) {
+            return (value.getParent() instanceof Item<?, ?> item) ? PathText.of(item.getPath(), root) : "";
         }
     }
 

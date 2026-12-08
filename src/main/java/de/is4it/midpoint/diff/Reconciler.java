@@ -303,9 +303,9 @@ final class Reconciler {
         }
         int changes = delta.getModifications().size();
         String modificationXml = DeltaOutput.toModificationXml(prismContext, delta);
-        String summary = DeltaOutput.toSummary(delta).replace("\n", "; ");
+        String summary = DeltaOutput.toSummary(delta, current).replace("\n", "; ");
         // Counted on the delta being sent, removals included: that is the blast radius the operator confirms.
-        String removalWarning = DeltaOutput.removalLine(delta);
+        String removalWarning = DeltaOutput.removalLine(delta, current);
         if (removalWarning != null) {
             warnings.add(removalWarning);
         }
@@ -562,7 +562,7 @@ final class Reconciler {
                 return outcome.createBody;
             case PATCH:
             case IN_SYNC:
-                return DeltaOutput.render(prismContext, outcome.delta, format);
+                return DeltaOutput.render(prismContext, outcome.delta, format, outcome.current);
             default:
                 return null;
         }

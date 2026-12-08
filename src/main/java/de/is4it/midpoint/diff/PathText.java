@@ -30,10 +30,14 @@ final class PathText {
      * {@code path}, a path into {@code object}, with each list entry named by its natural key where it has
      * one — {@code logging/classLogger[package=org.example]/level} — rather than by its container id, which
      * is a number the server gave it and says nothing to a reader. An entry without a key, or one
-     * {@code object} does not hold, keeps its number. For messages only: policy selectors and the summary
-     * format use {@link #of(ItemPath)}.
+     * {@code object} does not hold, keeps its number; so does every entry when {@code object} is {@code null}.
+     * A key never holds a {@code /} or a bracket, so the text still splits into its segments
+     * ({@link ApplyRules#modeOf(String)}).
      */
     static String of(ItemPath path, PrismObject<?> object) {
+        if (object == null) {
+            return of(path);
+        }
         StringBuilder text = new StringBuilder();
         PrismContainerValue<?> at = object.getValue();
         Item<?, ?> item = null;
