@@ -276,21 +276,103 @@ class ConfigDefaultsTest {
                 "a relative path is read from the tree file's directory");
     }
 
+    // --- profiles ---
+
     @Test
-    void aTreeFileMayNameItsStageFoldersAndTheyAreSplitOnCommas(@TempDir Path dir) throws Exception {
-        // The tree knows its own layout; a stage folder is where its files are, not whether a gate applies.
-        Path tree = write(dir, "tree.properties", "stages = stages/*, regions/*/stage");
+    void aProfilesKeysApplyOverThePlainOnesWhenItIsAskedFor(@TempDir Path dir) throws Exception {
+        Path tree = write(dir, ".midgie.properties", "profiles = dev, prod", "scope = present",
+                "prod.scope = full", "prod.midgie.deploy.retry = true",
+                "dev.sources = common, stages/dev", "prod.sources = common, stages/prod");
 
         ConfigDefaults defaults = ConfigDefaults.load(name -> null,
                 dir.resolve("absent-site").toFile(), dir.resolve("absent-user").toFile(), tree.toFile());
-        picocli.CommandLine commandLine = Main.commandLine();
-        defaults.validate(commandLine);
-        commandLine.setDefaultValueProvider(defaults);
-        commandLine.parseArgs("deploy", ".");
+        defaults.validate(Main.commandLine());
 
-        DeployCommand deploy = commandLine.getSubcommands().get("deploy").getCommand();
-        assertEquals(List.of("stages/*", "regions/*/stage"), deploy.stages.stream().map(String::strip).toList(),
-                "not read as paths relative to the file, and split like the flag");
+        assertEquals("present", value(defaults, "deploy", "--scope"), "no profile, no profile keys");
+        assertNull(defaults.layout().selected());
+
+        defaults.select("prod");
+        assertEquals("full", value(defaults, "deploy", "--scope"));
+        assertEquals("true", value(defaults, "deploy", "--retry"), "a profile may prefix a command's key too");
+        ConfigDefaults.Layout layout = defaults.layout();
+        assertEquals(List.of(dir.resolve("common").toFile().getCanonicalFile(),
+                dir.resolve("stages/prod").toFile().getCanonicalFile()), layout.sources(),
+                "comma-separated, read from the folder of the file that lists them");
+        assertEquals(List.of(dir.resolve("stages/dev").toFile().getCanonicalFile(),
+                dir.resolve("stages/prod").toFile().getCanonicalFile()), layout.variants(),
+                "the folders not every profile works on");
+
+        defaults.select("dev");
+        assertEquals("present", value(defaults, "deploy", "--scope"), "another profile's key does not apply");
+    }
+
+    @Test
+    void aProfilesServerOutranksTheEnvironment(@TempDir Path dir) throws Exception {
+        // Pairing a profile's files with its server is what a profile is for; MIDPOINT_URL describes the
+        // shell the command happens to run in.
+        Path user = write(dir, "user.properties", "profiles = prod", "url = https://default.example/midpoint",
+                "prod.url = https://prod.example/midpoint");
+
+        ConfigDefaults defaults = ConfigDefaults.load(
+                name -> "MIDPOINT_URL".equals(name) ? "https://dev.example/midpoint" : null,
+                dir.resolve("absent-site").toFile(), user.toFile());
+        defaults.validate(Main.commandLine());
+
+        assertNull(value(defaults, "deploy", "--url"), "without a profile the environment stands the file down");
+        defaults.select("prod");
+        assertEquals("https://prod.example/midpoint", value(defaults, "deploy", "--url"));
+    }
+
+    @Test
+    void aProfileHasToBeDeclared(@TempDir Path dir) throws Exception {
+        Path user = write(dir, "user.properties", "prd.url = https://prod.example/midpoint");
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                user.toFile());
+
+        IOException undeclared = assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()));
+        assertTrue(undeclared.getMessage().contains("profiles = prd"), undeclared.getMessage());
+
+        Path declared = write(dir, "declared.properties", "profiles = prod");
+        ConfigDefaults other = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                declared.toFile());
+        IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class, () -> other.select("test"));
+        assertTrue(unknown.getMessage().contains("declare prod"), unknown.getMessage());
+    }
+
+    @Test
+    void aProfileCannotSetWhatNoFileMay(@TempDir Path dir) throws Exception {
+        for (String line : List.of("prod.yes = true", "prod.revert-server-changes = true", "profile = prod",
+                "sources = common", "prod.no-such-option = 1")) {
+            Path user = write(dir, "user.properties", "profiles = prod", line);
+            ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                    user.toFile());
+            assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()), line);
+        }
+        Path named = write(dir, "user.properties", "profiles = url");
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                named.toFile());
+        assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()), "an option's name");
+    }
+
+    @Test
+    void aTreeFileMayDeclareProfilesButNotWhereTheyGo(@TempDir Path dir) throws Exception {
+        Path tree = write(dir, ".midgie.properties", "profiles = prod", "prod.sources = common",
+                "prod.url = https://elsewhere.example/midpoint");
+
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null,
+                dir.resolve("absent-site").toFile(), dir.resolve("absent-user").toFile(), tree.toFile());
+
+        IOException refused = assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()));
+        assertTrue(refused.getMessage().contains("prod.url") && refused.getMessage().contains("tree-local"),
+                refused.getMessage());
+    }
+
+    @Test
+    void theProfileIsReadFromTheArgumentsBeforeTheyAreParsed() {
+        assertEquals("prod", Main.profileIn(new String[] {"deploy", "--profile", "prod", "--dry-run"}));
+        assertEquals("prod", Main.profileIn(new String[] {"deploy", "--profile=prod"}));
+        assertNull(Main.profileIn(new String[] {"deploy", "tree/"}));
+        assertNull(Main.profileIn(new String[] {"deploy", "--", "--profile", "prod"}));
     }
 
     @Test

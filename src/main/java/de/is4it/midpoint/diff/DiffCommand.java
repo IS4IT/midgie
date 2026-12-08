@@ -76,7 +76,7 @@ public class DiffCommand implements Callable<Integer> {
     private static final List<String> LIVE_ONLY = List.of("--no-prune", "--no-match-by-name", "--user",
             "--password", "--password-env", "--password-file", "--oid", "--insecure", "--cacert", "--proxy",
             "--no-proxy", "--proxy-user", "--proxy-password", "--proxy-password-env", "--proxy-password-file",
-            "--timeout", "--retries", "--no-live-schema", "--stages");
+            "--timeout", "--retries", "--no-live-schema");
 
     // --- Output ---
 
@@ -125,12 +125,6 @@ public class DiffCommand implements Callable<Integer> {
             description = "Per-object/-item diff-strategy policy file, as deploy takes it (live mode only). A live "
                     + "diff applies midgie's built-in rules with or without one.")
     File policyFile;
-
-    @Option(names = "--stages", paramLabel = "GLOB", split = ",",
-            description = "Folders that each hold one stage's part of the tree, as deploy takes it (live mode "
-                    + "only): another stage's files do not count when --scope full checks that the object's "
-                    + "files are all being compared.")
-    List<String> stages;
 
     @Override
     public Integer call() {
@@ -221,7 +215,6 @@ public class DiffCommand implements Callable<Integer> {
         preview.format = format;
         preview.output = output;
         preview.policyFile = policyFile;
-        preview.stages = stages;
         preview.noPrune = noPrune;
         preview.noMatchByName = noMatchByName;
         preview.quiet = quiet;

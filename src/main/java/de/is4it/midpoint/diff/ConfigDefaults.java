@@ -129,7 +129,16 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
             "yes", "it decides whether a run writes without asking",
             "overwrite", "it decides whether a plan someone may be reviewing is replaced",
             "revert-server-changes", "it decides whether edits made on the server that the tree has not taken in "
-                    + "are undone");
+                    + "are undone",
+            "profile", "it picks the server and the files a run works on, which the command should show");
+
+    /** The key that declares the profile names: {@code profiles = dev, test, prod}. */
+    static final String PROFILES_KEY = "profiles";
+
+    /** The key, valid under a profile's prefix only, that lists the files and folders the profile works on. */
+    static final String SOURCES_KEY = "sources";
+
+    private static final java.util.regex.Pattern PROFILE_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]*");
 
     /**
      * Keys that named a flag which has since become the default. The option still parses on the command
@@ -166,7 +175,7 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
     static final Set<String> TREE_ALLOWED = Set.of(
             "rollback-plan", "policy", "scope", "multivalue", "equivalence", "path", "app",
             "schema", "schema-dir", "no-match-by-name", "no-create-if-absent", "retry", "smart-refs",
-            "allow-inplace-merge", "no-live-schema", "no-prune", "stages", "import-dir");
+            "allow-inplace-merge", "no-live-schema", "no-prune", "import-dir", PROFILES_KEY, SOURCES_KEY);
 
     /**
      * Keys whose environment variable, when set, outranks the file.
@@ -196,20 +205,201 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
             "no-proxy", List.of("no_proxy", "NO_PROXY"));
 
     private final List<File> sources;
-    private final Properties properties;
-    private final Map<String, File> origin;
-    private final CommandLine.PropertiesDefaultProvider delegate;
+    /** Every key as the files give it, profile prefixes included. */
+    private final Properties raw;
+    private final Map<String, File> rawOrigin;
+    /** The keys in effect: the plain ones, overlaid with the selected profile's. */
+    private Properties properties;
+    private Map<String, File> origin;
+    private CommandLine.PropertiesDefaultProvider delegate;
     private final UnaryOperator<String> env;
     private final File treeFile;
+    private final List<String> profiles;
+    private String profile;
+    /** The plain keys the selected profile sets, which then outrank the environment too. */
+    private Set<String> fromProfile = Set.of();
+    private final Set<String> environmentNoted = new java.util.HashSet<>();
 
     private ConfigDefaults(List<File> sources, Properties properties, Map<String, File> origin,
             UnaryOperator<String> env, File treeFile) {
         this.sources = sources;
-        this.properties = properties;
-        this.origin = origin;
-        this.delegate = new CommandLine.PropertiesDefaultProvider(properties);
+        this.raw = properties;
+        this.rawOrigin = origin;
         this.env = env;
         this.treeFile = treeFile;
+        this.profiles = declared(properties.getProperty(PROFILES_KEY));
+        select(null);
+    }
+
+    private static List<String> declared(String value) {
+        List<String> names = new ArrayList<>();
+        if (value != null) {
+            for (String name : value.split(",")) {
+                if (!name.isBlank() && !names.contains(name.strip())) {
+                    names.add(name.strip());
+                }
+            }
+        }
+        return names;
+    }
+
+    /** The profile names the files declare, in the order written. */
+    List<String> profiles() {
+        return profiles;
+    }
+
+    /** The profile {@code key} belongs to by its prefix, or {@code null} for a plain key. */
+    private String profileOf(String key) {
+        int dot = key.indexOf('.');
+        return (dot > 0 && profiles.contains(key.substring(0, dot))) ? key.substring(0, dot) : null;
+    }
+
+    /**
+     * Put {@code name}'s keys in effect over the plain ones — {@code prod.url} over {@code url} — or none with
+     * {@code null}. A profile's key wins whichever file it comes from: the profile was asked for on the command
+     * line, and a plain key is the default for every run.
+     *
+     * @throws IllegalArgumentException when no file declares the profile
+     */
+    void select(String name) {
+        if (name != null && !profiles.contains(name)) {
+            throw new IllegalArgumentException(unknownProfile(name, profiles, sources));
+        }
+        Properties effective = new Properties();
+        Map<String, File> effectiveOrigin = new LinkedHashMap<>();
+        Set<String> overlaid = new java.util.HashSet<>();
+        for (String key : raw.stringPropertyNames()) {
+            if (profileOf(key) == null && !PROFILES_KEY.equals(key)) {
+                effective.setProperty(key, raw.getProperty(key));
+                effectiveOrigin.put(key, rawOrigin.get(key));
+            }
+        }
+        if (name != null) {
+            String prefix = name + ".";
+            for (String key : raw.stringPropertyNames()) {
+                if (key.startsWith(prefix) && !key.equals(prefix + SOURCES_KEY)) {
+                    String plain = key.substring(prefix.length());
+                    effective.setProperty(plain, raw.getProperty(key));
+                    effectiveOrigin.put(plain, rawOrigin.get(key));
+                    overlaid.add(plain.substring(plain.lastIndexOf('.') + 1));
+                }
+            }
+        }
+        this.profile = name;
+        this.properties = effective;
+        this.origin = effectiveOrigin;
+        this.fromProfile = overlaid;
+        this.delegate = new CommandLine.PropertiesDefaultProvider(effective);
+    }
+
+    static String unknownProfile(String name, List<String> declared, List<File> files) {
+        return "no profile '" + name + "': " + (declared.isEmpty()
+                ? "no config file declares any ('profiles = " + name + ", ...' in " + TREE_FILE + " or ~/" + USER_FILE
+                        + ")"
+                : "the config files declare " + String.join(", ", declared))
+                + (files.isEmpty() ? "" : " (read: " + files + ")") + ".";
+    }
+
+    /**
+     * Which files and folders the profiles work on.
+     *
+     * @param selected the profile in effect, or {@code null}
+     * @param sources  the selected profile's files and folders; empty when it lists none, or none is selected
+     * @param variants folders that some profiles work on and others do not — one stage's part of a tree, say.
+     *                 A run that does not take such a folder has not left part of an object out: the folder
+     *                 belongs to another profile's run
+     */
+    record Layout(String selected, List<File> sources, List<File> variants) {
+
+        static final Layout NONE = new Layout(null, List.of(), List.of());
+
+        /**
+         * The paths a run works on: the profile's own when none are given; given ones must lie inside them,
+         * so that a profile can be narrowed to a folder but never widened past what it was written for.
+         *
+         * @throws IllegalArgumentException with the reason, when a given path lies outside the profile
+         */
+        List<File> pathsFor(List<File> given) {
+            if (selected == null || sources.isEmpty()) {
+                return given;
+            }
+            if (given == null || given.isEmpty()) {
+                return sources;
+            }
+            for (File path : given) {
+                boolean inside = false;
+                for (File source : sources) {
+                    inside |= canonical(path).toPath().startsWith(canonical(source).toPath());
+                }
+                if (!inside) {
+                    throw new IllegalArgumentException(path + " is not part of profile '" + selected + "', which "
+                            + "works on " + sources + ". Leave the path out, or give one inside those.");
+                }
+            }
+            return given;
+        }
+    }
+
+    /** The layout the files declare, with {@link #select the selected profile}'s sources. */
+    Layout layout() {
+        Map<String, List<File>> byProfile = new LinkedHashMap<>();
+        for (String name : profiles) {
+            List<File> listed = sourcesOf(name);
+            if (!listed.isEmpty()) {
+                byProfile.put(name, listed);
+            }
+        }
+        List<File> variants = new ArrayList<>();
+        for (List<File> listed : byProfile.values()) {
+            for (File source : listed) {
+                boolean everywhere = true;
+                for (List<File> other : byProfile.values()) {
+                    everywhere &= other.contains(source);
+                }
+                if (!everywhere && !variants.contains(source)) {
+                    variants.add(source);
+                }
+            }
+        }
+        return new Layout(profile, (profile != null) ? byProfile.getOrDefault(profile, List.of()) : List.of(),
+                variants);
+    }
+
+    /** A profile's {@code sources}, each read from the folder of the file that lists it. */
+    private List<File> sourcesOf(String name) {
+        String key = name + "." + SOURCES_KEY;
+        String value = raw.getProperty(key);
+        List<File> files = new ArrayList<>();
+        if (value == null) {
+            return files;
+        }
+        File base = rawOrigin.get(key).getAbsoluteFile().getParentFile();
+        for (String entry : value.split(",")) {
+            if (!entry.isBlank()) {
+                File file = new File(entry.strip());
+                files.add(canonical(file.isAbsolute() ? file : new File(base, entry.strip())));
+            }
+        }
+        return files;
+    }
+
+    private static File canonical(File file) {
+        try {
+            return file.getCanonicalFile();
+        } catch (IOException e) {
+            return file.getAbsoluteFile();
+        }
+    }
+
+    /** One line saying which profile is in effect, what it works on and where it goes; {@code null} without one. */
+    String profileSummary() {
+        if (profile == null) {
+            return null;
+        }
+        Layout layout = layout();
+        String url = properties.getProperty("url");
+        return "profile " + profile + (layout.sources().isEmpty() ? "" : ": " + layout.sources())
+                + ((url != null) ? " -> " + url.strip() : "");
     }
 
     /** Load and merge the configured files, or {@code null} when there are none. */
@@ -441,26 +631,52 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
      */
     void validate(CommandLine root) throws IOException {
         Set<String> known = knownKeys(root);
-        for (String key : new TreeSet<>(properties.stringPropertyNames())) {
+        Map<String, File> origin = rawOrigin;
+        for (String name : profiles) {
+            if (!PROFILE_NAME.matcher(name).matches() || "midgie".equals(name) || known.contains(name)) {
+                throw new IOException(origin.get(PROFILES_KEY) + " declares the profile '" + name + "', which cannot "
+                        + "be a profile name: use letters, digits, '-' and '_', and not the name of an option.");
+            }
+        }
+        for (String fullKey : new TreeSet<>(raw.stringPropertyNames())) {
+            if (PROFILES_KEY.equals(fullKey)) {
+                continue;
+            }
+            String owner = profileOf(fullKey);
+            String key = (owner != null) ? fullKey.substring(owner.length() + 1) : fullKey;
             String option = key.substring(key.lastIndexOf('.') + 1);
             String refusal = REFUSED.get(option);
             if (refusal != null) {
-                throw new IOException(origin.get(key) + " sets '" + key + "', which has to be given on the command "
-                        + "line: " + refusal + ".");
+                throw new IOException(origin.get(fullKey) + " sets '" + fullKey + "', which has to be given on the "
+                        + "command line: " + refusal + ".");
+            }
+            if (SOURCES_KEY.equals(key)) {
+                if (owner == null) {
+                    throw new IOException(origin.get(fullKey) + " sets '" + SOURCES_KEY + "' on its own; it belongs "
+                            + "to a profile: '<profile>." + SOURCES_KEY + " = common, stages/prod', with the profile "
+                            + "declared in '" + PROFILES_KEY + "'.");
+                }
+                continue;
             }
             String replacement = NOW_DEFAULT.get(option);
             if (replacement != null) {
-                throw new IOException(origin.get(key) + " sets '" + key + "', which no longer decides "
+                throw new IOException(origin.get(fullKey) + " sets '" + fullKey + "', which no longer decides "
                         + "anything: " + option + " is the default now. Remove it, or set '" + replacement
                         + " = true' to turn that behaviour off.");
             }
             if (!known.contains(key)) {
-                throw new IOException(origin.get(key) + " sets '" + key + "', which is not a midgie option. Keys are "
-                        + "option names without the dashes (url, cacert, scope), optionally qualified with "
-                        + "the command (midgie.deploy.scope).");
+                int dot = fullKey.indexOf('.');
+                String hint = (owner == null && dot > 0 && !fullKey.startsWith("midgie.")
+                        && known.contains(fullKey.substring(dot + 1)))
+                        ? " If '" + fullKey.substring(0, dot) + "' is meant as a profile, declare it: '" + PROFILES_KEY
+                                + " = " + fullKey.substring(0, dot) + "'."
+                        : "";
+                throw new IOException(origin.get(fullKey) + " sets '" + fullKey + "', which is not a midgie option. "
+                        + "Keys are option names without the dashes (url, cacert, scope), optionally qualified with "
+                        + "the command (midgie.deploy.scope) or a declared profile (prod.url)." + hint);
             }
-            if (treeFile != null && sameFile(treeFile, origin.get(key)) && !TREE_ALLOWED.contains(option)) {
-                throw new IOException(origin.get(key) + " sets '" + key + "', which a tree-local config file "
+            if (treeFile != null && sameFile(treeFile, origin.get(fullKey)) && !TREE_ALLOWED.contains(option)) {
+                throw new IOException(origin.get(fullKey) + " sets '" + fullKey + "', which a tree-local config file "
                         + "may not set: it travels with the repository, and this key decides where "
                         + "credentials go or whether a safety gate applies. Allowed here: "
                         + String.join(", ", new TreeSet<>(TREE_ALLOWED)) + ". Put the rest in "
@@ -481,7 +697,7 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
             return null;
         }
         Set<String> keys = new TreeSet<>();
-        for (Map.Entry<String, File> entry : origin.entrySet()) {
+        for (Map.Entry<String, File> entry : rawOrigin.entrySet()) {
             if (sameFile(treeFile, entry.getValue())) {
                 keys.add(entry.getKey());
             }
@@ -528,6 +744,17 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
         }
         for (String variable : ENV_OVERRIDES.getOrDefault(key, List.of())) {
             String value = env.apply(variable);
+            if (value != null && !value.isBlank() && fromProfile.contains(key)) {
+                // The profile was asked for by name on this command line, and pairing its files with the
+                // server it names is what it is for; the environment is said to be set aside, not followed.
+                String own = properties.getProperty(key);
+                boolean same = !key.startsWith("password") && own != null && own.strip().equals(value.strip());
+                if (!same && environmentNoted.add(variable)) {
+                    System.err.println("midgie: note: profile " + profile + " sets " + key + ", so " + variable
+                            + " from the environment is not used.");
+                }
+                break;
+            }
             if (value != null && !value.isBlank()) {
                 // The environment describes the process this run was launched into; the file describes a
                 // machine. Letting the file win would mean a pod's MIDPOINT_URL was quietly ignored.
@@ -616,10 +843,10 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
      */
     List<String> readablePasswords() {
         Set<File> holding = new LinkedHashSet<>();
-        for (String key : properties.stringPropertyNames()) {
+        for (String key : raw.stringPropertyNames()) {
             String option = key.substring(key.lastIndexOf('.') + 1);
-            if (("password".equals(option) || "proxy-password".equals(option)) && origin.get(key) != null) {
-                holding.add(origin.get(key));
+            if (("password".equals(option) || "proxy-password".equals(option)) && rawOrigin.get(key) != null) {
+                holding.add(rawOrigin.get(key));
             }
         }
         List<String> warnings = new ArrayList<>();

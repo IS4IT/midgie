@@ -102,21 +102,55 @@ class DeployScopeTest {
     }
 
     @Test
-    void anotherStagesFileDoesNotHoldBackFullScope(@TempDir Path tree) throws Exception {
+    void anotherProfilesFolderDoesNotHoldBackFullScope(@TempDir Path tree) throws Exception {
         gitInit(tree);
         write(tree, "common/a.xml", role("<subtype>from-a</subtype>"));
         write(tree, "stages/prod/b.xml", role("<description>from-b</description>"));
         write(tree, "stages/dev/b.xml", role("<description>dev only</description>"));
+        useProfiles(tree);
 
-        assertEquals(0, deploy(List.of(tree.resolve("common"), tree.resolve("stages/prod")),
-                "--scope", "full", "--stages", "stages/*"), stderr);
-
-        assertEquals(1, patched.size(), "full scope applies, dev's file is not this run's: " + patched);
+        // By the profile, which lists the folders itself ...
+        assertEquals(0, deploy(List.of(), "--scope", "full", "--profile", "prod"), stderr);
+        assertEquals(1, patched.size(), "full scope applies, dev's folder is another profile's: " + patched);
         assertTrue(patched.get(0).contains("live-only"), patched.get(0));
+        assertTrue(stderr.contains("profile prod"), stderr);
+
+        // ... and by the same folders given by hand: a folder only some profiles list is one a run may leave out.
+        patched.clear();
+        assertEquals(0, deploy(List.of(tree.resolve("common"), tree.resolve("stages/prod")), "--scope", "full"),
+                stderr);
+        assertEquals(1, patched.size(), patched.toString());
     }
 
     @Test
-    void withoutStageFoldersAnotherStagesFileHoldsBackFullScope(@TempDir Path tree) throws Exception {
+    void aProfileNarrowedToOneFolderStillCountsItsOtherFolders(@TempDir Path tree) throws Exception {
+        gitInit(tree);
+        write(tree, "common/a.xml", role("<subtype>from-a</subtype>"));
+        write(tree, "stages/prod/b.xml", role("<description>from-b</description>"));
+        write(tree, "stages/dev/b.xml", role("<description>dev only</description>"));
+        useProfiles(tree);
+
+        assertEquals(0, deploy(List.of(tree.resolve("common")), "--scope", "full", "--profile", "prod"), stderr);
+
+        assertTrue(patched.isEmpty(), "prod's own folder is left out, so the object is not complete: " + patched);
+        assertTrue(stderr.contains("stages/prod/b.xml") && !stderr.contains("stages/dev/b.xml"), stderr);
+    }
+
+    @Test
+    void aPathOutsideTheProfileIsRefused(@TempDir Path tree) throws Exception {
+        gitInit(tree);
+        write(tree, "common/a.xml", role("<subtype>from-a</subtype>"));
+        write(tree, "stages/dev/b.xml", role("<description>dev only</description>"));
+        useProfiles(tree);
+
+        assertEquals(2, deploy(List.of(tree.resolve("stages/dev")), "--profile", "prod"), stderr);
+
+        assertTrue(stderr.contains("is not part of profile 'prod'"), stderr);
+        assertTrue(patched.isEmpty(), patched.toString());
+    }
+
+    @Test
+    void withoutProfilesAnotherStagesFileHoldsBackFullScope(@TempDir Path tree) throws Exception {
         gitInit(tree);
         write(tree, "common/a.xml", role("<subtype>from-a</subtype>"));
         write(tree, "stages/prod/b.xml", role("<description>from-b</description>"));
@@ -184,6 +218,21 @@ class DeployScopeTest {
         assumeTrue(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0, "git not available");
     }
 
+    /** A config file declaring the two stages of {@code tree} as profiles, named the way JAVA_OPTS would. */
+    private static void useProfiles(Path tree) throws IOException {
+        Path file = tree.resolveSibling(tree.getFileName() + ".properties");
+        Files.writeString(file, "profiles = dev, prod\n"
+                + "dev.sources = " + tree.resolve("common") + ", " + tree.resolve("stages/dev") + "\n"
+                + "prod.sources = " + tree.resolve("common") + ", " + tree.resolve("stages/prod") + "\n",
+                StandardCharsets.UTF_8);
+        System.setProperty(ConfigDefaults.PATH_PROPERTY, file.toString());
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearConfig() {
+        System.clearProperty(ConfigDefaults.PATH_PROPERTY);
+    }
+
     private int deploy(Path path, String... extra) {
         return deploy(List.of(path), extra);
     }
@@ -200,7 +249,8 @@ class DeployScopeTest {
         try {
             System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
-            return new CommandLine(new Main()).execute(args.toArray(new String[0]));
+            String[] argv = args.toArray(new String[0]);
+            return Main.commandLine(argv).execute(argv);
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

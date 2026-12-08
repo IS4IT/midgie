@@ -37,6 +37,7 @@ natural key — is a managed update and is not refused (see [Choosing a strategy
 
 | flag | meaning |
 |---|---|
+| `--profile NAME` | Run with a [profile](configuration.md#profiles): every config key prefixed with the name (`prod.url`, `prod.sources`, `prod.policy`) applies over the plain one. Command line only. |
 | `--url URL` | midPoint base URL (or `MIDPOINT_URL`), e.g. `https://mp.example/midpoint`. A trailing `/ws/rest` is accepted. |
 | `--user USER` | REST user (or `MIDPOINT_USER`). |
 | `--password`, `--password-env VAR`, `--password-file FILE` | Password sources; resolved in the order **`--password` → `--password-env` → `--password-file` → `MIDPOINT_PASSWORD` → interactive prompt**. Prefer anything but `--password` (it is visible in `ps`/shell history). |
@@ -89,4 +90,4 @@ midgie deploy config/ --url https://mp.example/midpoint \
 | `--dry-run` | *(deploy, pull, rollback)* Compute and print the change(s) but do not send them; exits `1` if anything would change. |
 | `-y, --yes` | *(deploy, rollback)* Apply without the interactive confirmation prompt (required non-interactively). *(init)* Answer the `--write-cacert` trust prompt. |
 
-`deploy` adds tree-level flags — `--retry`, `--plan [dir]` / `--apply-plan [dir]` / `--overwrite` (see [Saved plans](commands.md#saved-plans)), `--rollback-plan <dir>` / `--no-rollback-plan`, `--confirm-each-apply`, `--app <name>` and `--revert-server-changes` (deploy even where a change would undo an edit made on a server the tree is [pulled from](pull.md#deploying-back-to-the-server-you-pull-from)) — and shares `--policy <file>`, `--no-prune`, and `--stages <glob>` (the tree's [stage folders](strategy.md#full-scope-needs-the-whole-object), comma-separated or repeated) with a live `diff`; all are described under [`deploy`](commands.md#deploy--reconcile-files-and-folders), [Detecting what you removed](removal-detection.md) and [The policy file](policy.md).
+`deploy` adds tree-level flags — `--retry`, `--plan [dir]` / `--apply-plan [dir]` / `--overwrite` (see [Saved plans](commands.md#saved-plans)), `--rollback-plan <dir>` / `--no-rollback-plan`, `--confirm-each-apply`, `--app <name>` and `--revert-server-changes` (deploy even where a change would undo an edit made on a server the tree is [pulled from](pull.md#deploying-back-to-the-server-you-pull-from)) — and shares `--policy <file>` and `--no-prune` with a live `diff`; all are described under [`deploy`](commands.md#deploy--reconcile-files-and-folders), [Detecting what you removed](removal-detection.md) and [The policy file](policy.md).

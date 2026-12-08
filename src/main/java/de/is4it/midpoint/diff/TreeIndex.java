@@ -7,9 +7,7 @@ package de.is4it.midpoint.diff;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.FileSystems;
 import java.nio.file.Path;
-import java.nio.file.PathMatcher;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -38,9 +36,11 @@ import com.evolveum.midpoint.prism.PrismObjectDefinition;
  * name) — without prism, since only the root element and its {@code name} are needed — and matched against the
  * run's objects the way {@link DeployObject#group} groups fragments.
  *
- * <p>The tree may hold one folder per stage, for the parts constants cannot reach. A stage that is not being
- * deployed is not part of this run's object at all, so its files are not counted as missing; a stage the run
- * deploys from is counted like any other folder.
+ * <p>A tree may hold folders that only some runs take: one stage's part of the objects, for what constants
+ * cannot reach. The config files' profiles say which ({@link ConfigDefaults.Layout#variants}: folders some
+ * profiles work on and others do not). Such a folder outside the run is not a part of the object left out — it
+ * belongs to another profile's run — so its files are not counted as missing. Which of them do count: those the
+ * selected profile works on, or without a profile those the run takes a file from.
  */
 final class TreeIndex {
 
@@ -54,24 +54,26 @@ final class TreeIndex {
 
     private final Path root;
     private final List<Entry> entries;
-    private final List<PathMatcher> stages;
+    private final List<Path> variants;
+    /** The variant folders that count whatever the run holds: the selected profile's. {@code null} without one. */
+    private final Set<String> ofProfile;
 
-    private TreeIndex(Path root, List<Entry> entries, List<PathMatcher> stages) {
+    private TreeIndex(Path root, List<Entry> entries, List<Path> variants, Set<String> ofProfile) {
         this.root = root;
         this.entries = List.copyOf(entries);
-        this.stages = List.copyOf(stages);
+        this.variants = List.copyOf(variants);
+        this.ofProfile = ofProfile;
     }
 
     /**
      * Read the identity of every object file under {@code root}, skipping {@code excludedDirs} (a plan
      * directory inside the tree) and dot-directories as discovery does.
      *
-     * @param stageGlobs folders holding one stage's files each, as globs relative to {@code root}
-     *                   ({@code stages/*}); empty when the tree has none
+     * @param layout the folders only some profiles work on, and the profile in effect
      * @throws IOException when a folder of the tree cannot be read — completeness cannot be shown then
      */
-    static TreeIndex build(PrismContext prismContext, File root, List<String> stageGlobs, List<File> excludedDirs)
-            throws IOException {
+    static TreeIndex build(PrismContext prismContext, File root, ConfigDefaults.Layout layout,
+            List<File> excludedDirs) throws IOException {
         List<Entry> entries = new ArrayList<>();
         for (File file : Discovery.consideredFiles(List.of(root), excludedDirs)) {
             Entry entry = identityOf(prismContext, file);
@@ -79,19 +81,27 @@ final class TreeIndex {
                 entries.add(entry);
             }
         }
-        List<PathMatcher> stages = new ArrayList<>();
-        for (String glob : stageGlobs) {
-            stages.add(FileSystems.getDefault().getPathMatcher("glob:" + trimSlashes(glob)));
+        List<Path> variants = new ArrayList<>();
+        for (File folder : layout.variants()) {
+            variants.add(canonical(folder).toPath());
         }
-        LOG.debug("tree index of {}: {} object file(s), stage folders {}", root, entries.size(), stageGlobs);
-        return new TreeIndex(canonical(root).toPath(), entries, stages);
+        Set<String> ofProfile = null;
+        if (layout.selected() != null && !layout.sources().isEmpty()) {
+            ofProfile = new HashSet<>();
+            for (File source : layout.sources()) {
+                ofProfile.add(canonical(source).getPath());
+            }
+        }
+        LOG.debug("tree index of {}: {} object file(s), variant folders {}, profile {}", root, entries.size(),
+                variants, layout.selected());
+        return new TreeIndex(canonical(root).toPath(), entries, variants, ofProfile);
     }
 
     /**
      * For each of {@code units} that the tree describes with more files than the run holds, those other files
-     * — minus the files of stages the run does not deploy from.
+     * — minus the files of variant folders that are not this run's.
      *
-     * @param runPaths the paths given to the run, whose stage folders count as deployed even when every file
+     * @param runPaths the paths given to the run, whose variant folders count as taken even when every file
      *                 of the object in them is among {@code runFiles} already
      */
     Map<DeployObject, List<File>> outsideRun(List<DeployObject> units, List<File> runPaths) {
@@ -106,36 +116,41 @@ final class TreeIndex {
         return outside;
     }
 
-    /** What a run holds of the tree: its files, and the stage folders it deploys from. */
-    record Run(Set<String> files, Set<String> stages) {
+    /** What a run holds of the tree: its files, and the variant folders that are its own. */
+    record Run(Set<String> files, Set<String> variants) {
     }
 
-    /** The files and stages of a run of {@code units}, given {@code runPaths}. */
+    /** The files and variant folders of a run of {@code units}, given {@code runPaths}. */
     Run run(List<DeployObject> units, List<File> runPaths) {
         Set<String> inRun = new HashSet<>();
-        Set<String> activeStages = new HashSet<>();
-        for (File path : runPaths) {
-            String stage = stageOf(path);
-            if (stage != null) {
-                activeStages.add(stage);
+        Set<String> active = new HashSet<>();
+        if (ofProfile != null) {
+            // The profile says which variant folders are this run's, even when the run was narrowed to less.
+            active.addAll(ofProfile);
+        } else {
+            for (File path : runPaths) {
+                String variant = variantOf(path);
+                if (variant != null) {
+                    active.add(variant);
+                }
             }
         }
         for (DeployObject unit : units) {
             for (File file : unit.sourceFiles()) {
                 inRun.add(canonical(file).getPath());
-                String stage = stageOf(file);
-                if (stage != null) {
-                    activeStages.add(stage);
+                String variant = variantOf(file);
+                if (variant != null && ofProfile == null) {
+                    active.add(variant);
                 }
             }
         }
-        return new Run(inRun, activeStages);
+        return new Run(inRun, active);
     }
 
     /**
      * Whether {@code run} holds the whole tree: every object file of it is among the run's, or among
      * {@code alsoHeld} (files the run read that are not objects of its own, such as extension schemas), or
-     * belongs to a stage the run does not deploy from.
+     * lies in a variant folder that is not this run's.
      */
     boolean covers(Run run, List<File> alsoHeld) {
         Set<String> held = new HashSet<>(run.files());
@@ -146,8 +161,8 @@ final class TreeIndex {
             if (held.contains(canonical(entry.file()).getPath())) {
                 continue;
             }
-            String stage = stageOf(entry.file());
-            if (stage != null && !run.stages().contains(stage)) {
+            String variant = variantOf(entry.file());
+            if (variant != null && !run.variants().contains(variant)) {
                 continue;
             }
             LOG.debug("tree index: {} is not part of this run", entry.file());
@@ -158,7 +173,7 @@ final class TreeIndex {
 
     /**
      * The files of the tree describing the object {@code typeName}/{@code oid}/{@code name} that {@code run} does
-     * not hold, minus those of stages it does not deploy from.
+     * not hold, minus those in variant folders that are not its own.
      */
     List<File> outside(Run run, String typeName, String oid, String name) {
         List<File> others = new ArrayList<>();
@@ -166,10 +181,10 @@ final class TreeIndex {
             if (run.files().contains(canonical(entry.file()).getPath()) || !describes(entry, typeName, oid, name)) {
                 continue;
             }
-            String stage = stageOf(entry.file());
-            if (stage != null && !run.stages().contains(stage)) {
-                LOG.debug("{}/{}: {} belongs to stage {}, which this run does not deploy", typeName, name,
-                        entry.file(), stage);
+            String variant = variantOf(entry.file());
+            if (variant != null && !run.variants().contains(variant)) {
+                LOG.debug("{}/{}: {} lies in {}, which another profile works on", typeName, name,
+                        entry.file(), variant);
                 continue;
             }
             others.add(entry.file());
@@ -228,28 +243,17 @@ final class TreeIndex {
     }
 
     /**
-     * The stage folder {@code file} lies in (itself, for a folder given as a run path), relative to the root,
-     * or {@code null} when it lies in none. The shortest matching ancestor wins, so a stage folder holding
-     * subfolders is one stage, not several.
+     * The variant folder {@code file} lies in (itself, for a folder given as a run path), or {@code null} when
+     * it lies in none.
      */
-    private String stageOf(File file) {
-        if (stages.isEmpty()) {
+    private String variantOf(File file) {
+        if (variants.isEmpty()) {
             return null;
         }
         Path path = canonical(file).toPath();
-        if (!path.startsWith(root)) {
-            return null;
-        }
-        Path relative = root.relativize(path);
-        for (int depth = 1; depth <= relative.getNameCount(); depth++) {
-            Path candidate = relative.subpath(0, depth);
-            if (depth == relative.getNameCount() && !file.isDirectory()) {
-                break; // a file's own name is not a stage folder
-            }
-            for (PathMatcher stage : stages) {
-                if (stage.matches(candidate)) {
-                    return candidate.toString();
-                }
+        for (Path variant : variants) {
+            if (path.startsWith(variant)) {
+                return variant.toString();
             }
         }
         return null;
@@ -310,17 +314,6 @@ final class TreeIndex {
 
     private static boolean isSet(String value) {
         return value != null && !value.isBlank();
-    }
-
-    private static String trimSlashes(String glob) {
-        String trimmed = glob.strip();
-        while (trimmed.endsWith("/")) {
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
-        }
-        while (trimmed.startsWith("./")) {
-            trimmed = trimmed.substring(2);
-        }
-        return trimmed;
     }
 
     private static File canonical(File file) {

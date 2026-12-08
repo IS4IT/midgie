@@ -79,9 +79,43 @@ bin/midgie init --write-properties - | diff - ~/.midgie.properties   # what did 
 
 The disallowed keys are **omitted rather than commented out** — uncommenting a line in a midgie template must always yield a file midgie accepts, and a commented-out `url` would break that and read as an invitation. The header names them and says where they belong instead.
 
-Because it travels with somebody else's repository, this layer is **allowlisted** rather than denylisted — cloning an unfamiliar repo and running even a read would otherwise authenticate to whatever server its file names. It may set `rollback-plan`, `policy`, `scope`, `multivalue`, `equivalence`, `path`, `app`, `schema`, `schema-dir`, `no-match-by-name`, `no-create-if-absent`, `retry`, `smart-refs`, `allow-inplace-merge`, `no-live-schema`, `no-prune`, `stages` and `import-dir`. Anything else is an error naming the file — `url`, `user`, `password*`, `insecure`, `cacert` and `proxy*`/`no-proxy` decide where credentials go, and `no-rollback-plan` would let a tree switch off its own safety net. A file may say *where* something goes, never *whether* a safety gate applies.
+Because it travels with somebody else's repository, this layer is **allowlisted** rather than denylisted — cloning an unfamiliar repo and running even a read would otherwise authenticate to whatever server its file names. It may set `rollback-plan`, `policy`, `scope`, `multivalue`, `equivalence`, `path`, `app`, `schema`, `schema-dir`, `no-match-by-name`, `no-create-if-absent`, `retry`, `smart-refs`, `allow-inplace-merge`, `no-live-schema`, `no-prune`, `import-dir`, and the [profile](#profiles) keys `profiles` and `sources`. A profile's keys are held to the same list: `prod.scope` is fine here, `prod.url` is not. Anything else is an error naming the file — `url`, `user`, `password*`, `insecure`, `cacert` and `proxy*`/`no-proxy` decide where credentials go, and `no-rollback-plan` would let a tree switch off its own safety net. A file may say *where* something goes, never *whether* a safety gate applies.
 
 A CA certificate is the case worth spelling out. With `cacert` in the file, TLS verifies properly for every command with nothing extra typed, so `--insecure` stops being the path of least resistance.
+
+## Profiles
+
+A **profile** is a named set of settings: one name for "these folders, to that server, under this policy". Declare the names, then prefix any key with one:
+
+```properties
+# .midgie.properties in the repository: what each profile works on
+profiles     = dev, prod
+dev.sources  = common, stages/dev
+prod.sources = common, stages/prod
+prod.policy  = policies/prod.policy
+prod.scope   = full
+```
+
+```properties
+# ~/.midgie.properties, or the pipeline's config: where each profile goes
+dev.url   = https://dev.mp.example/midpoint
+prod.url  = https://prod.mp.example/midpoint
+prod.user = deployer
+```
+
+```bash
+midgie deploy --profile prod --dry-run
+midgie pull --profile dev --import
+```
+
+With `--profile prod`, every `prod.<key>` applies over the plain `<key>`, whichever file it is in; without the flag, no profile key applies. There is no default profile: which server a run goes to should be readable in the command. The run names the profile, its folders and its server in its first line.
+
+- **Any key can be prefixed**, including one qualified with a command (`prod.midgie.deploy.retry = true`). What no file may set — `yes`, `overwrite`, `revert-server-changes` — a profile may not set either, and a profile's keys in the tree's file are held to that file's allowlist. So the tree says what a profile works on, and your own file or the pipeline's says where it goes.
+- **`sources`** lists the files and folders the profile works on, comma-separated, each read from the folder of the file that lists it. With it, `deploy` and `pull` need no paths. Paths given anyway narrow the run and must lie inside the profile's (`midgie deploy --profile prod common/roles/`); a path outside them is refused. There are no wildcards: a folder is taken with everything under it. A live `diff` takes a profile's settings too, and still compares the one file it is given.
+- **A profile's server outranks the environment.** `prod.url` wins over `MIDPOINT_URL`, with a note when the two differ: the profile was asked for by name, and pairing its folders with its server is what it is for. A plain `url` still gives way to the variable.
+- **Names must be declared** in `profiles`, in any of the files, so that a mistyped prefix is an error rather than a setting that does nothing. A name is letters, digits, `-` and `_`, and not the name of an option.
+
+Profiles also tell midgie which folders are **alternatives to each other**. A folder that only some profiles list — `stages/dev` above — belongs to those profiles' runs, so in a `prod` run its files are not a part of the object that was left out. That matters for [`--scope full`](strategy.md#full-scope-needs-the-whole-object) and for [`pull --import`](pull.md#pulling-part-of-a-tree-and-stages); it holds for a run given the same folders by hand, too.
 
 ## Environment variables
 

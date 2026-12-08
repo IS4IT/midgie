@@ -112,11 +112,11 @@ A pull over part of a tree does for those files exactly what a pull over all of 
 
 With `--import`, what is *missing* of an object depends on every file the tree has of it, so the object's files outside the run are read too — read, never edited — and what they declare is not brought in a second time. The object's file in the import folder is the one exception: `--import` adds to it wherever the run's paths point. New objects are only looked for when the run covers the whole tree.
 
-As with deploy, files of a [stage](staging.md) the run does not pull from do not count (`--stages`, or `stages` in the tree's `.midgie.properties`):
+As with deploy, a folder that belongs to another [profile](configuration.md#profiles) — another [stage](staging.md)'s part of the tree — is not part of this run's tree: its files are neither read nor missed, and a run over the profile's own folders is a run over the whole tree.
 
 ```bash
 # pull from dev: what dev's stage files declare is updated in stages/dev and nowhere else
-midgie pull config/ stages/dev/ --url https://dev.mp.example/midpoint
+midgie pull --profile dev --import
 ```
 
 ## Two ways to work with it
@@ -194,14 +194,14 @@ In a new file, items keep the schema's order and list entries the server's. `git
 
 ## Options and exit codes
 
-`pull PATH… --url URL` takes the [connection](reference.md#connection-live-modes) and [schema](reference.md#schema-extension-items) options, plus:
+`pull PATH… --url URL` (or `pull --profile NAME`) takes the [connection](reference.md#connection-live-modes) and [schema](reference.md#schema-extension-items) options, plus:
 
 | flag | meaning |
 |---|---|
 | `--import` | also bring in what no file of the tree declares |
 | `--import-dir DIR` | where `--import` writes new files; `import-dir` in the tree's `.midgie.properties`; default `imported/` in the tree's root |
 | `--policy FILE` | its `import` rules choose what `--import` brings in, its `apply=never` items are not pulled |
-| `--stages GLOB` | folders that each hold one stage's files, as deploy takes it |
+| `--profile NAME` | take the folders, the server and every other setting from a [profile](configuration.md#profiles) |
 | `--app NAME` | the deployment's name on the server when it is not the repository's own, as deploy takes it |
 | `--dry-run` | print what would change as a diff on stdout; write nothing |
 | `-q`, `-v`, `--trace` | quieter, or more detail |

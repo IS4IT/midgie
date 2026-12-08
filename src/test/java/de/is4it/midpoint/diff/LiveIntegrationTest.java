@@ -869,6 +869,56 @@ class LiveIntegrationTest {
     }
 
     @Test
+    void aProfileRunsDeployAndPullWithItsFoldersAndItsServer(@TempDir Path dir) throws Exception {
+        assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
+        deleteDeployObjects();
+
+        // One role in a shared part and one part per stage. Nothing on the command lines below says which
+        // folders or which server: the profile does.
+        Path tree = Files.createDirectories(dir.resolve("tree"));
+        Files.writeString(Files.createDirectories(tree.resolve("common")).resolve("a.xml"),
+                splitRole("<description>Leipzig office</description>"), StandardCharsets.UTF_8);
+        Path stage = Files.createDirectories(tree.resolve("stages/it")).resolve("a.xml");
+        Files.writeString(stage, splitRole("\n    <costCenter>it stage</costCenter>\n"), StandardCharsets.UTF_8);
+        Files.writeString(Files.createDirectories(tree.resolve("stages/other")).resolve("a.xml"),
+                splitRole("<costCenter>another stage</costCenter>"), StandardCharsets.UTF_8);
+        assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
+        commit(tree, "tree");
+        Path config = dir.resolve("midgie.properties");
+        Files.writeString(config, "profiles = it, other\n"
+                + "it.sources = tree/common, tree/stages/it\n"
+                + "other.sources = tree/common, tree/stages/other\n"
+                + "it.url = " + HOST + "\nit.user = " + USER + "\nit.scope = full\n", StandardCharsets.UTF_8);
+        System.setProperty(ConfigDefaults.PATH_PROPERTY, config.toString());
+        try {
+            String[] deploy = {"deploy", "--profile", "it", "-p", PASSWORD, "--yes", "--no-rollback-plan"};
+            CliResult deployed = runWithConfig(deploy);
+            assertEquals(0, deployed.exit, deployed.out + deployed.err);
+            assertTrue(deployed.err.contains("profile it"), deployed.err);
+            String live = client.getObject("roles", DEPLOY_ROLE_OID);
+            assertTrue(live.contains("Leipzig office") && live.contains("it stage"), live);
+            assertFalse(live.contains("another stage"), "the other profile's folder is not this run's: " + live);
+            assertFalse(deployed.err.contains("outside this run"),
+                    "and it is not a missing part of the role either, so full scope applies: " + deployed.err);
+
+            // The stage's item changes on the server; the profile's pull takes it into the stage's file.
+            Path side = dir.resolve("side.xml");
+            Files.writeString(side, splitRole("<costCenter>changed in the GUI</costCenter>"), StandardCharsets.UTF_8);
+            assertEquals(0, run("deploy", side.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--yes",
+                    "--no-rollback-plan").exit);
+            CliResult pulled = runWithConfig("pull", "--profile", "it", "-p", PASSWORD);
+            assertEquals(0, pulled.exit, pulled.out + pulled.err);
+            assertTrue(Files.readString(stage).contains("<costCenter>changed in the GUI</costCenter>"),
+                    Files.readString(stage));
+            assertTrue(Files.readString(tree.resolve("stages/other/a.xml")).contains("another stage"));
+        } finally {
+            System.clearProperty(ConfigDefaults.PATH_PROPERTY);
+        }
+
+        deleteDeployObjects();
+    }
+
+    @Test
     void pullEditsOnlyTheLinesOfAnItemTheServerChanged(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();
@@ -1830,6 +1880,23 @@ class LiveIntegrationTest {
             System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
             int exit = new CommandLine(new Main()).execute(args);
+            return new CliResult(exit, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+        } finally {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+        }
+    }
+
+    /** As {@link #run}, through the command line {@code main} builds: config files and {@code --profile} apply. */
+    private static CliResult runWithConfig(String... args) {
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            int exit = Main.commandLine(args).execute(args);
             return new CliResult(exit, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
         } finally {
             System.setOut(originalOut);

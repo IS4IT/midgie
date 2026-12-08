@@ -31,7 +31,7 @@ final class PropertiesTemplate {
     /** Never worth a default: they answer "what is this run doing", not "how is this machine set up". */
     private static final Set<String> SKIPPED = Set.of("help", "version", "debug", "trace", "dry-run", "yes",
             "confirm-each-apply", "format", "output", "write-policy", "write-properties", "write-cacert", "create-state",
-            "plan", "apply-plan", "overwrite", "revert-server-changes",
+            "plan", "apply-plan", "overwrite", "revert-server-changes", "profile",
             // Parse for compatibility but do nothing; offering them here would generate a file that
             // ConfigDefaults then refuses. The '--no-…' forms carry the setting instead.
             "create-if-absent", "match-by-name", "prune");
@@ -78,6 +78,8 @@ final class PropertiesTemplate {
             header(out, root.name());
         }
 
+        profiles(out, forTree);
+
         // Shared first, with bare keys. "Shared" is more than one command rather than all of them: a bare
         // key only reaches a command that has such an option anyway, so writing 'scope' once beats writing
         // it under diff, apply and deploy separately just because init has no --scope.
@@ -105,6 +107,31 @@ final class PropertiesTemplate {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * The profiles block: not an option of any command, so nothing above would list it, and it is the one
+     * thing a properties file can say that no command line can.
+     */
+    private static void profiles(StringBuilder out, boolean forTree) {
+        out.append("\n# ---- profiles: named sets of settings, run with --profile <name> ----------------\n")
+                .append("#\n")
+                .append("# Declare the names, then prefix any key with one: it applies over the plain key when\n")
+                .append("# that profile is asked for. 'sources' lists the files and folders a profile works on,\n")
+                .append("# comma-separated, so that 'midgie deploy --profile prod' needs no paths. A folder only\n")
+                .append("# some profiles list is not counted as a missing part of an object in the others' runs.\n")
+                .append("#\n")
+                .append("#profiles = dev, prod\n")
+                .append("#dev.sources = common, stages/dev\n")
+                .append("#prod.sources = common, stages/prod\n")
+                .append("#prod.scope = full\n");
+        if (forTree) {
+            out.append("#\n# Where a profile goes belongs in your own file, not here: prod.url, prod.user in\n")
+                    .append("# ~/.midgie.properties.\n");
+        } else {
+            out.append("#prod.url = https://prod.mp.example/midpoint\n")
+                    .append("#prod.user = deployer\n");
+        }
     }
 
     private static void header(StringBuilder out, String program) {

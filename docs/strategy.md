@@ -38,14 +38,16 @@ midgie: note: SystemConfigurationType/SystemConfiguration has 1 file(s) outside 
 
 Deploy the files together and full scope applies. A live `diff` makes the same check. Paths outside any checkout and any tree-local config have nothing to compare against and keep full scope as asked, as before the check existed.
 
-**Stage folders.** A tree that keeps one folder per stage (see [Staging](staging.md#what-constants-cannot-reach)) describes its system configuration with the common files *and* one stage's: deploying `common/ stages/prod/` leaves `stages/dev/` out on purpose. Name the stage folders, as globs relative to the tree root, and a stage the run does not deploy from is not counted:
+**Folders that are alternatives to each other.** A tree that keeps one folder per stage (see [Staging](staging.md#what-constants-cannot-reach)) describes its system configuration with the common files *and* one stage's: deploying `common/ stages/prod/` leaves `stages/dev/` out on purpose. [Profiles](configuration.md#profiles) say so: a folder that only some profiles list is another profile's, and its files are not counted as missing.
 
 ```
 # .midgie.properties
-stages = stages/*
+profiles     = dev, prod
+dev.sources  = common, stages/dev
+prod.sources = common, stages/prod
 ```
 
-(`--stages stages/*` on the command line, comma-separated or repeated for several.) A stage the run does deploy from counts in full: deploying one of `stages/prod/`'s files still needs its other files there for full scope. What differs per stage is managed in that stage's folder; items no stage should touch are excluded with [`apply=never`](policy.md#applynever).
+`midgie deploy --profile prod` then holds the whole object, and so does `midgie deploy common/ stages/prod/` typed by hand. A profile's own folders count in full, also when the run is narrowed: `deploy --profile prod common/` leaves `stages/prod/` out, and an object with a file there is not complete. What differs per stage is managed in that stage's folder; items no stage should touch are excluded with [`apply=never`](policy.md#applynever). Without profiles, every folder of the tree is part of every run's tree.
 
 **Where a file lies never decides the scope.** A file [`midgie pull --import`](pull.md) wrote is a file like any other: an object deployed with all its files runs under the scope asked for, `present` unless the command line, a config file or a policy rule says `full`. See [two ways to work with it](pull.md#two-ways-to-work-with-it).
 

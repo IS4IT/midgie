@@ -67,7 +67,7 @@ public class Main implements java.util.concurrent.Callable<Integer> {
     static CommandLine commandLine(String[] args) {
         Logging.enableFrom(args);
         CommandLine commandLine = new CommandLine(new Main());
-        installConfigDefaults(commandLine);
+        installConfigDefaults(commandLine, profileIn(args));
         // picocli's default for an execution exception is 1, which this tool's contract defines as
         // "differences found". A typo'd --cacert or a malformed MIDPOINT_URL would then report drift to a CI
         // gate — and dump a Java stack trace at the operator. Every failure is a 2.
@@ -94,7 +94,26 @@ public class Main implements java.util.concurrent.Callable<Integer> {
      * to ignore is worse than none, since the operator goes on believing the settings in it apply. Help is
      * the exception — it is how you look up what a valid key is called.
      */
-    private static void installConfigDefaults(CommandLine commandLine) {
+    /**
+     * The profile {@code --profile} names in {@code args}, or {@code null}. Read from the raw arguments because
+     * a profile changes the defaults, and picocli asks for those before it has parsed anything.
+     */
+    static String profileIn(String[] args) {
+        String name = null;
+        for (int i = 0; i < args.length; i++) {
+            if ("--".equals(args[i])) {
+                break;
+            }
+            if (args[i].startsWith("--profile=")) {
+                name = args[i].substring("--profile=".length());
+            } else if ("--profile".equals(args[i]) && i + 1 < args.length) {
+                name = args[++i];
+            }
+        }
+        return (name != null && !name.isBlank()) ? name.strip() : null;
+    }
+
+    private static void installConfigDefaults(CommandLine commandLine, String profile) {
         // Said here, once: the file is looked for again by the latches in main, which must stay quiet.
         String ignored = ConfigDefaults.locateTreeFile(new java.io.File(System.getProperty("user.dir", ".")))
                 .ignored();
@@ -103,12 +122,20 @@ public class Main implements java.util.concurrent.Callable<Integer> {
         }
         try {
             ConfigDefaults defaults = ConfigDefaults.load();
+            if (defaults == null && profile != null) {
+                throw new IllegalArgumentException(ConfigDefaults.unknownProfile(profile, java.util.List.of(),
+                        java.util.List.of()));
+            }
             if (defaults != null) {
                 defaults.validate(commandLine);
+                defaults.select(profile);
                 commandLine.setDefaultValueProvider(defaults);
                 LOG.debug("defaults from {}", defaults.sources());
                 for (String warning : defaults.readablePasswords()) {
                     System.err.println("midgie: warning: " + warning + ".");
+                }
+                if (defaults.profileSummary() != null) {
+                    System.err.println("midgie: " + defaults.profileSummary());
                 }
                 String fromTree = defaults.treeFileSummary();
                 if (fromTree != null) {

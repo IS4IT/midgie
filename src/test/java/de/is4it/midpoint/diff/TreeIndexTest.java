@@ -46,7 +46,7 @@ class TreeIndexTest {
         File a = write(tree, "roles/a.xml", role(OID, "Split", "<description>a</description>"));
         File b = write(tree, "extra/b.xml", role(OID, "Split", "<subtype>b</subtype>"));
 
-        Map<DeployObject, List<File>> outside = outsideRun(tree, List.of(), List.of(a), List.of(a));
+        Map<DeployObject, List<File>> outside = outsideRun(tree, ConfigDefaults.Layout.NONE, List.of(a), List.of(a));
 
         assertEquals(1, outside.size(), outside.toString());
         assertEquals(List.of(b.getCanonicalFile()), canonical(outside.values().iterator().next()));
@@ -57,7 +57,7 @@ class TreeIndexTest {
         File a = write(tree, "roles/a.xml", role(OID, "Split", "<description>a</description>"));
         File b = write(tree, "extra/b.xml", role(OID, "Split", "<subtype>b</subtype>"));
 
-        assertTrue(outsideRun(tree, List.of(), List.of(a, b), List.of(tree.toFile())).isEmpty());
+        assertTrue(outsideRun(tree, ConfigDefaults.Layout.NONE, List.of(a, b), List.of(tree.toFile())).isEmpty());
     }
 
     @Test
@@ -66,7 +66,7 @@ class TreeIndexTest {
         File a = write(tree, "a.xml", role(OID, "Split", ""));
         File b = write(tree, "other/b.xml", role(null, "Split", "<subtype>b</subtype>"));
 
-        Map<DeployObject, List<File>> outside = outsideRun(tree, List.of(), List.of(a), List.of(a));
+        Map<DeployObject, List<File>> outside = outsideRun(tree, ConfigDefaults.Layout.NONE, List.of(a), List.of(a));
 
         assertEquals(List.of(b.getCanonicalFile()), canonical(outside.values().iterator().next()));
     }
@@ -77,7 +77,7 @@ class TreeIndexTest {
         write(tree, "b.xml", role("77777777-0000-0000-0000-000000000002", "Other", ""));
         write(tree, "c.xml", "<user xmlns=\"" + NS + "\"><name>Split</name></user>");
 
-        assertTrue(outsideRun(tree, List.of(), List.of(a), List.of(a)).isEmpty());
+        assertTrue(outsideRun(tree, ConfigDefaults.Layout.NONE, List.of(a), List.of(a)).isEmpty());
     }
 
     @Test
@@ -88,7 +88,7 @@ class TreeIndexTest {
         write(tree, "broken.xml", "<role xmlns=\"" + NS + "\"");
         write(tree, ".hidden/b.xml", role(OID, "Split", ""));
 
-        assertTrue(outsideRun(tree, List.of(), List.of(a), List.of(a)).isEmpty());
+        assertTrue(outsideRun(tree, ConfigDefaults.Layout.NONE, List.of(a), List.of(a)).isEmpty());
     }
 
     @Test
@@ -97,7 +97,7 @@ class TreeIndexTest {
         File prod = write(tree, "stages/prod/sys.xml", role(OID, "Split", "<subtype>prod</subtype>"));
         write(tree, "stages/dev/sys.xml", role(OID, "Split", "<subtype>dev</subtype>"));
 
-        Map<DeployObject, List<File>> outside = outsideRun(tree, List.of("stages/*"), List.of(common, prod),
+        Map<DeployObject, List<File>> outside = outsideRun(tree, stageFolders(tree, null), List.of(common, prod),
                 List.of(tree.resolve("common").toFile(), tree.resolve("stages/prod").toFile()));
 
         assertTrue(outside.isEmpty(), outside.toString());
@@ -109,7 +109,7 @@ class TreeIndexTest {
         File prod = write(tree, "stages/prod/sys.xml", role(OID, "Split", "<subtype>prod</subtype>"));
         File dev = write(tree, "stages/dev/sys.xml", role(OID, "Split", "<subtype>dev</subtype>"));
 
-        Map<DeployObject, List<File>> outside = outsideRun(tree, List.of(), List.of(common, prod),
+        Map<DeployObject, List<File>> outside = outsideRun(tree, ConfigDefaults.Layout.NONE, List.of(common, prod),
                 List.of(tree.resolve("common").toFile(), tree.resolve("stages/prod").toFile()));
 
         assertEquals(List.of(dev.getCanonicalFile()), canonical(outside.values().iterator().next()));
@@ -123,7 +123,7 @@ class TreeIndexTest {
         File prodB = write(tree, "stages/prod/b.xml", role(OID, "Split", "<documentation>prod-b</documentation>"));
         write(tree, "stages/dev/sys.xml", role(OID, "Split", "<subtype>dev</subtype>"));
 
-        Map<DeployObject, List<File>> outside = outsideRun(tree, List.of("stages/*/"), List.of(common, prodA),
+        Map<DeployObject, List<File>> outside = outsideRun(tree, stageFolders(tree, null), List.of(common, prodA),
                 List.of(common, prodA));
 
         assertEquals(List.of(prodB.getCanonicalFile()), canonical(outside.values().iterator().next()));
@@ -132,16 +132,43 @@ class TreeIndexTest {
     @Test
     void relativeNamesAreFromTheTreeRoot(@TempDir Path tree) throws Exception {
         File b = write(tree, "extra/b.xml", role(OID, "Split", ""));
-        TreeIndex index = TreeIndex.build(prismContext, tree.toFile(), List.of(), List.of());
+        TreeIndex index = TreeIndex.build(prismContext, tree.toFile(), ConfigDefaults.Layout.NONE, List.of());
 
         assertEquals("extra" + File.separator + "b.xml", index.relative(b));
         assertFalse(index.relative(new File("/elsewhere/c.xml")).startsWith("extra"));
     }
 
+    @Test
+    void aProfilesOwnStageFolderCountsEvenWhenTheRunIsNarrowedPastIt(@TempDir Path tree) throws Exception {
+        // 'deploy --profile prod common/': prod's part of the object is not in the run, and it is still this
+        // profile's, so full scope must not take the object for complete. dev's part is another profile's.
+        File common = write(tree, "common/sys.xml", role(OID, "Split", "<description>common</description>"));
+        File prod = write(tree, "stages/prod/sys.xml", role(OID, "Split", "<subtype>prod</subtype>"));
+        write(tree, "stages/dev/sys.xml", role(OID, "Split", "<subtype>dev</subtype>"));
+
+        Map<DeployObject, List<File>> outside = outsideRun(tree, stageFolders(tree, "prod"), List.of(common),
+                List.of(tree.resolve("common").toFile()));
+
+        assertEquals(canonical(List.of(prod)), canonical(outside.values().iterator().next()));
+    }
+
     // --- helpers ---
 
-    private static Map<DeployObject, List<File>> outsideRun(Path tree, List<String> stages, List<File> runFiles,
-            List<File> runPaths) throws Exception {
+    /**
+     * The layout of a tree with a shared folder and one folder per stage, as two profiles would declare it:
+     * the stage folders are what only some profiles work on.
+     *
+     * @param selected the stage whose profile is in effect, or {@code null} for a run without a profile
+     */
+    private static ConfigDefaults.Layout stageFolders(Path tree, String selected) {
+        List<File> variants = List.of(tree.resolve("stages/prod").toFile(), tree.resolve("stages/dev").toFile());
+        List<File> sources = (selected == null) ? List.of()
+                : List.of(tree.resolve("common").toFile(), tree.resolve("stages/" + selected).toFile());
+        return new ConfigDefaults.Layout(selected, sources, variants);
+    }
+
+    private static Map<DeployObject, List<File>> outsideRun(Path tree, ConfigDefaults.Layout stages,
+            List<File> runFiles, List<File> runPaths) throws Exception {
         List<Fragment> fragments = new ArrayList<>();
         for (File file : runFiles) {
             fragments.add(Fragment.of(prismContext.parseObject(file), file));

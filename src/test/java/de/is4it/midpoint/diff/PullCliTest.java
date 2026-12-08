@@ -32,7 +32,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import picocli.CommandLine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -245,6 +244,35 @@ class PullCliTest {
     }
 
     @Test
+    void aProfileNamesWhatToPullAndAnotherProfilesFolderIsNotItsBusiness(@TempDir Path dir) throws Exception {
+        roles.put(OID, role(OID, "Pulled Role", "<description>shared</description><subtype>dev</subtype>"
+                + "<documentation>server only</documentation>"));
+        roles.put(OTHER_OID, role(OTHER_OID, "Server Role", ""));
+        Path tree = write(dir, "tree/common/a.xml", role(OID, "Pulled Role", "<description>shared</description>"))
+                .getParent().getParent();
+        write(dir, "tree/stages/dev/a.xml", role(OID, "Pulled Role", "<subtype>dev</subtype>"));
+        String prod = role(OID, "Pulled Role", "<subtype>prod</subtype>");
+        Path prodFile = write(dir, "tree/stages/prod/a.xml", prod);
+        gitCommit(tree);
+        Path config = write(dir, "midgie.properties", "profiles = dev, prod\n"
+                + "dev.sources = " + tree.resolve("common") + ", " + tree.resolve("stages/dev") + "\n"
+                + "prod.sources = " + tree.resolve("common") + ", " + tree.resolve("stages/prod") + "\n");
+        System.setProperty(ConfigDefaults.PATH_PROPERTY, config.toString());
+        try {
+            assertEquals(0, run(List.of("pull", "--profile", "dev", "--import", "--url", host, "-u", "administrator",
+                    "-p", "x", "--no-live-schema")), stderr);
+        } finally {
+            System.clearProperty(ConfigDefaults.PATH_PROPERTY);
+        }
+
+        String text = Files.readString(tree.resolve("imported/RoleType/Pulled Role." + OID + ".xml"));
+        assertTrue(text.contains("server only") && !text.contains("subtype"), text);
+        assertTrue(Files.exists(tree.resolve("imported/RoleType/Server Role." + OTHER_OID + ".xml")),
+                "prod's folder is not part of dev's tree, so the run is the whole of it: " + stderr);
+        assertEquals(prod, Files.readString(prodFile));
+    }
+
+    @Test
     void withoutATreeRootImportNeedsToBeToldWhereTo(@TempDir Path dir) throws Exception {
         Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", "")).getParent().getParent();
 
@@ -354,7 +382,8 @@ class PullCliTest {
         try {
             System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
-            return new CommandLine(new Main()).execute(args.toArray(new String[0]));
+            String[] argv = args.toArray(new String[0]);
+            return Main.commandLine(argv).execute(argv);
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

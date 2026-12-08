@@ -168,12 +168,8 @@ public class DeployCommand implements Callable<Integer> {
                     + "file line wins a tie with a built-in one.")
     File policyFile;
 
-    @Option(names = "--stages", paramLabel = "GLOB", split = ",",
-            description = "Folders that each hold one stage's part of the tree, as globs relative to the tree "
-                    + "root (e.g. stages/*); comma-separated or repeated. A stage this run does not deploy from "
-                    + "is not counted when an object's files are checked for being all in the run, which "
-                    + "--scope full needs.")
-    List<String> stages;
+    /** Which folders the config files' profiles work on, and the profile this run was given. */
+    private ConfigDefaults.Layout layout = ConfigDefaults.Layout.NONE;
 
     @Option(names = "--revert-server-changes",
             description = "Deploy an object even where the change undoes an edit made on the server that the tree "
@@ -348,6 +344,15 @@ public class DeployCommand implements Callable<Integer> {
                         + "use them with --dry-run (and without --plan/--apply-plan).");
                 return EXIT_ERROR;
             }
+        }
+        try {
+            layout = connectionOptions.layout();
+            if (!asDiff && applyPlanDir == null) {
+                paths = layout.pathsFor(paths);
+            }
+        } catch (IllegalArgumentException e) {
+            System.err.println("midgie: " + e.getMessage());
+            return EXIT_ERROR;
         }
         if (connectionOptions.oid != null && applyPlanDir != null) {
             System.err.println("midgie: --apply-plan replays a plan as written; --oid would have no effect.");
@@ -1309,7 +1314,7 @@ public class DeployCommand implements Callable<Integer> {
         }
         TreeIndex index;
         try {
-            index = TreeIndex.build(prismContext, root, (stages != null) ? stages : List.of(), planDirectories());
+            index = TreeIndex.build(prismContext, root, layout, planDirectories());
         } catch (IOException e) {
             // Without the index nothing shows the run is complete, so full scope could delete what an unread
             // folder declares. Every object is held to present scope instead, and the run says why.

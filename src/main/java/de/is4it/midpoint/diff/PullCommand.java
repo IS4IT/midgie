@@ -96,11 +96,6 @@ public class PullCommand implements Callable<Integer> {
                     + "which objects --import brings in.")
     File policyFile;
 
-    @Option(names = "--stages", paramLabel = "GLOB", split = ",",
-            description = "Folders that each hold one stage's part of the tree, as deploy takes it: another "
-                    + "stage's files do not count as files of an object outside this run.")
-    List<String> stages;
-
     @Option(names = "--app", paramLabel = "NAME",
             description = "The deployment's name on the server, as deploy takes it, when it is not the git "
                     + "repository's own.")
@@ -163,6 +158,9 @@ public class PullCommand implements Callable<Integer> {
     private TreeIndex index;
     private TreeIndex.Run run;
 
+    /** Which folders the config files' profiles work on, and the profile this run was given. */
+    private ConfigDefaults.Layout profiles = ConfigDefaults.Layout.NONE;
+
     /** Where --import writes, and the files already there by OID; {@code null} without --import. */
     private ImportLayout layout;
     private Map<String, File> imported = Map.of();
@@ -182,9 +180,16 @@ public class PullCommand implements Callable<Integer> {
             System.err.println("midgie: pull reads every object the given files describe; --oid does not apply.");
             return EXIT_ERROR;
         }
+        try {
+            profiles = connectionOptions.layout();
+            paths = profiles.pathsFor(paths);
+        } catch (IllegalArgumentException e) {
+            System.err.println("midgie: " + e.getMessage());
+            return EXIT_ERROR;
+        }
         if (paths == null || paths.isEmpty()) {
             System.err.println("midgie: provide at least one PATH: the files or folders to bring in line with "
-                    + "the server ('.' for everything here).");
+                    + "the server ('.' for everything here), or a --profile that lists its sources.");
             return EXIT_ERROR;
         }
         try {
@@ -243,7 +248,7 @@ public class PullCommand implements Callable<Integer> {
         File root = TreeIndex.rootFor(paths);
         boolean wholeTree = true;
         if (root != null) {
-            index = TreeIndex.build(prismContext, root, (stages != null) ? stages : List.of(), List.of());
+            index = TreeIndex.build(prismContext, root, profiles, List.of());
             run = index.run(units, paths);
             wholeTree = index.covers(run, schemaFiles);
         }

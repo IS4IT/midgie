@@ -47,6 +47,29 @@ public final class ConnectionOptions {
     @Spec(Spec.Target.MIXEE)
     CommandSpec mixee;
 
+    @Option(names = "--profile", paramLabel = "NAME",
+            description = "Run with a named set of settings from the config files: every key prefixed with the "
+                    + "name (prod.url, prod.sources, prod.policy) applies over the plain one. Names are declared "
+                    + "with 'profiles = dev, test, prod'.")
+    String profile;
+
+    /**
+     * Which files and folders the config files' profiles work on, with the profile this run was given.
+     *
+     * @throws IllegalArgumentException when {@code --profile} names one that is not in effect
+     */
+    ConfigDefaults.Layout layout() {
+        picocli.CommandLine.IDefaultValueProvider provider = (mixee != null) ? mixee.defaultValueProvider() : null;
+        ConfigDefaults.Layout layout = (provider instanceof ConfigDefaults defaults)
+                ? defaults.layout() : ConfigDefaults.Layout.NONE;
+        if (profile != null && !profile.strip().equals(layout.selected())) {
+            throw new IllegalArgumentException(ConfigDefaults.unknownProfile(profile.strip(),
+                    (provider instanceof ConfigDefaults defaults) ? defaults.profiles() : java.util.List.of(),
+                    java.util.List.of()));
+        }
+        return layout;
+    }
+
     @Option(names = "--url", paramLabel = "URL",
             description = "midPoint base URL for live mode (or the MIDPOINT_URL env var), e.g. "
                     + "http://localhost:12080/midpoint. A trailing /ws/rest is accepted.")

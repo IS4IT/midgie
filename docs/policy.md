@@ -62,7 +62,7 @@ SystemConfigurationType/*/logging  apply=never
 
 Under the default `--scope present` the same is had by simply leaving the item out of the file; `never` matters where leaving it out would delete it. Like the other values it is per item, covers everything beneath its path, and a more specific `apply=always` rule carves an exception out of it. A new container added to an existing object goes without its `never` items, and a change that would take such an item away with its container — deleting a single-valued container it sits in, or replacing a list entry whole — is refused for that object, as for `on-create`. A file that declares a `never` item anyway gets a warning that its value is ignored; held-back differences are named in the `--dry-run`/`--plan` note, e.g. `left alone by the policy: logging (apply=never)`.
 
-What differs per stage belongs in the tree, not under `never`: a stage's own `deploymentInformation` is managed, in that stage's folder (see [Staging](staging.md) and [`--stages`](strategy.md#full-scope-needs-the-whole-object)).
+What differs per stage belongs in the tree, not under `never`: a stage's own `deploymentInformation` is managed, in that stage's folder (see [Staging](staging.md) and [profiles](configuration.md#profiles)).
 
 ## `import`
 

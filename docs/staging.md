@@ -49,6 +49,19 @@ Commit it rather than rendering into a temporary directory. midgie learns from g
 
 The rule is the same as for any generated file: edit the template, never the rendered copy.
 
+Where the differences are few, hand-written folders do without rendering: the shared files in one folder, and a folder per stage holding only that stage's part of an object, which midgie [combines](commands.md#apply-order-and-fragments) with the shared part. Declare each stage as a [profile](configuration.md#profiles), so that one name picks the folders and the server together and another stage's folder is not taken for a missing part of this one's objects:
+
+```properties
+profiles     = dev, test, prod
+dev.sources  = common, stages/dev
+test.sources = common, stages/test
+prod.sources = common, stages/prod
+```
+
+```bash
+midgie deploy --profile test --dry-run
+```
+
 ## Why not a branch per stage
 
 A branch per stage looks natural, but git cannot tell which lines belong to a stage. A merge from dev into test either carries dev's host names along or conflicts on the same lines every time, and branches kept apart with cherry-picks drift until nobody knows what prod runs. One branch, with the stage differences in constants or in committed per-stage folders, keeps each stage's state a single commit you can name.
