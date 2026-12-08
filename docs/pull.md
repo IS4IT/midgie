@@ -100,7 +100,7 @@ An `import=yes` rule makes `pull --import` list every object of the types its se
 
 `import=no` is how an object stays partial on purpose. Without it, `--import` fills up every object in the run: pull a folder holding one fragment of the system configuration with `--import`, and the other 95% arrives in `imported/`. Either leave `--import` off for such a run, or say `SystemConfigurationType/*  import=no`.
 
-Some items change on their own: a sequence counts up, a resource caches what its connector can do. midgie marks the ones it knows `apply=never`, so they are neither pulled nor deployed. Where an object of yours shows a change on every pull, keep the item out the same way (`TaskType/*/activityState  apply=never`), or the object with `import=no`.
+Some items change on their own: a sequence counts up, a resource caches what its connector can do. midgie's built-in rules cover the ones it knows: `apply=never` items are neither pulled nor deployed, and an `apply=on-create` item such as a sequence's `counter` comes in once with `--import` — as the number a new server would start at — and is not touched again. Where an object of yours shows a change on every pull, keep the item out the same way (`TaskType/*/activityState  apply=never`), or the object with `import=no`.
 
 ### What a plain pull tells you
 

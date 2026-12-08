@@ -36,8 +36,11 @@ ResourceType/*/cacheInvalidationTimestamp  apply=on-create
 # configured capabilities beside it are configuration and still deploy.
 ResourceType/*/capabilities/native  apply=never
 
-# counter, unusedValues: where a sequence stands. A deploy writing them would hand out numbers twice.
-SequenceType/*/counter  apply=never
+# counter: a sequence is created with the number it starts at; afterwards midPoint counts, and a deploy
+# writing the file's value back would hand out numbers twice.
+SequenceType/*/counter  apply=on-create
+
+# unusedValues: numbers handed back to the sequence for reuse, kept by midPoint alone.
 SequenceType/*/unusedValues  apply=never
 
 # The types 'midgie pull --import' looks through for objects the tree has no file for: configuration, as

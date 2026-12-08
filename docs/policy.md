@@ -31,11 +31,12 @@ Some items are like that in nearly every midPoint deployment, so midgie ships ru
 | `ResourceType/*/schema/definition` | the connector schema midPoint caches and refreshes (`generationConstraints` beside it still deploys) |
 | `ResourceType/*/cacheInvalidationTimestamp` | an operator expires cached shadows with it; an older value from the file would make them count as fresh |
 | `ResourceType/*/capabilities/native  apply=never` | what the connector says it can do, read from it and cached; the configured capabilities beside it still deploy |
-| `SequenceType/*/counter`, `…/unusedValues`  `apply=never` | where a sequence stands; a deploy writing them would hand out numbers twice |
+| `SequenceType/*/counter` | a sequence is created with the number it starts at; afterwards midPoint counts, and a deploy would hand out numbers twice |
+| `SequenceType/*/unusedValues  apply=never` | numbers handed back to a sequence for reuse, kept by midPoint alone |
 | `<Type>/*  import=yes` for the configuration types | the types [`pull --import`](pull.md#which-objects-are-imported) looks through for objects the tree has no file for: `SystemConfigurationType`, `SecurityPolicyType`, `ValuePolicyType`, `ArchetypeType`, `RoleType`, `ServiceType`, `ObjectTemplateType`, `ObjectCollectionType`, `DashboardType`, `ReportType`, `FunctionLibraryType`, `ResourceType`, `ConnectorHostType`, `LookupTableType`, `MarkType`, `PolicyType`, `MessageTemplateType`, `FormType`, `AccessCertificationDefinitionType`, `SchemaType`, `TaskType`, `SequenceType` |
 | `LookupTableType/midgie-state  import=no` | midgie's own [state](removal-detection.md) belongs to the server it describes; [`pull`](pull.md) never brings it into a tree |
 
-None of the items is flagged operational in midPoint's schema, which is why midgie would otherwise deploy them. A sequence that should start at a number of your choosing needs `SequenceType/*/counter  apply=on-create`, which writes the file's value when the sequence is created and leaves it alone afterwards. A `--policy` file **extends** the built-ins rather than replacing them: they come after its lines, so a line naming the same item wins the tie and overrides one — for every object, or for one:
+None of the items is flagged operational in midPoint's schema, which is why midgie would otherwise deploy them. A `--policy` file **extends** the built-ins rather than replacing them: they come after its lines, so a line naming the same item wins the tie and overrides one — for every object, or for one:
 
 ```
 # deploy every task's state again
