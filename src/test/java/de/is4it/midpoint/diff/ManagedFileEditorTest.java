@@ -164,15 +164,15 @@ class ManagedFileEditorTest {
         String edited = pull(file, role("<inducement id=\"5\"><description>new</description><order>2</order>"
                 + "<targetRef oid=\"11111111-0000-0000-0000-000000000001\" type=\"RoleType\"/></inducement>"));
 
-        // The server's targetRef names its type with the c: prefix, which this file does not bind: the element brings
-        // its own declaration rather than guess at another prefix.
+        // The server's targetRef names its type with the c: prefix, which this file does not bind; its default
+        // namespace is the same one, so the name is written the file's way and needs no declaration.
         assertTrue(edited.contains("""
-                    <inducement xmlns:c="%s">
+                    <inducement>
                         <description>new</description>
-                        <targetRef oid="11111111-0000-0000-0000-000000000001" type="c:RoleType"/>
+                        <targetRef oid="11111111-0000-0000-0000-000000000001" type="RoleType"/>
                         <order>2</order>
                     </inducement>
-                """.formatted(NS)), edited);
+                """), edited);
         assertTrue(edited.startsWith(file.substring(0, file.indexOf("    <inducement"))), edited);
         assertTrue(edited.endsWith("    </inducement>\n</role>\n"), edited);
     }

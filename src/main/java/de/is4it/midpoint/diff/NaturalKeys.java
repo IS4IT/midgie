@@ -447,6 +447,19 @@ final class NaturalKeys {
         }
     }
 
+    /**
+     * The key of {@code value} as text, {@code package=org.example}, or {@code null} when the list has no
+     * natural key or the entry does not fill it in — then nothing but its number tells it apart.
+     */
+    static String keyOf(PrismContainer<?> container, PrismContainerValue<?> value) {
+        NaturalKeyDefinition key = of(container);
+        if (key == null || !carries(key, value)) {
+            return null;
+        }
+        String text = keyText(container, value);
+        return text.contains("?") ? null : text;
+    }
+
     /** The key's constituents and their values, {@code kind=GENERIC, intent=myitTask}. */
     private static String keyText(PrismContainer<?> container, PrismContainerValue<?> value) {
         ItemDefinition<?> definition = container.getDefinition();

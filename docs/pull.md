@@ -19,7 +19,7 @@ Where a file and the server disagree about an item the file declares, `pull` cha
 - A value, list entry or item the server no longer holds is removed, with its line when it stood alone on it. A container left with nothing in it goes whole.
 - A list entry without a natural key, paired with the server's by container id alone, is written whole where the old one stood, indented the way the file indents.
 
-Everything else stays as it was: comments, blank lines, attribute order, namespace prefixes, CDATA sections, line endings and a byte-order mark. A rewritten element that uses a prefix the file does not bind brings its own declaration. A comment inside a value that is rewritten is lost, and `pull` says so.
+Everything else stays as it was: comments, blank lines, attribute order, namespace prefixes, CDATA sections, line endings and a byte-order mark. A rewritten element is written with the file's own namespace prefixes where the file binds the namespace (`type="RoleType"`, not `type="c:RoleType"`, in a file whose default namespace is midPoint's); a prefix the file has no binding for brings its own declaration. A comment inside a value that is rewritten is lost, and `pull` says so.
 
 ```diff
      <org oid="…">
@@ -186,7 +186,7 @@ So for every change a deploy would make, midgie asks **whose change it is**. It 
 
 More precisely, a change is **yours** when the server holds a value your tree has had since the last deploy: the value that deploy wrote, or the value a commit since then had — the pulled value you then edited, say. Anything else was done outside your tree: in the GUI, or by a deploy from a version your tree does not contain, such as a colleague's commit you have not merged. Only the history since the last deploy counts. A yes/no item, or a phone number that has gone back and forth, has held every value somewhere in a long history, and "ever" would excuse every edit.
 
-The plan shows each change with its states. `--dry-run` and `--plan` list them all; a real run lists only those that are not yours:
+The plan shows each change with its states, a list entry named by its key (`logging/classLogger[package=org.example.mail]/level`) where it has one. `--dry-run` and `--plan` list them all; a real run lists only those that are not yours:
 
 ```
   error         users/jdoe.xml  UserType/jdoe

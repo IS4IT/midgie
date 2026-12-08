@@ -111,6 +111,19 @@ class ServerEditsTest {
         assertEquals(ServerEdits.Kind.YOURS, finding.kind());
     }
 
+    @Test
+    void aListEntryIsNamedByItsKeyNotItsNumber() throws Exception {
+        // The container id is a number the server gave the entry; the address a reader knows it by is its key.
+        String server = "<systemConfiguration xmlns=\"" + NS + "\" oid=\"" + OID + "\"><name>SystemConfiguration</name>"
+                + "<logging><classLogger id=\"8\"><level>DEBUG</level><package>org.example.mail</package>"
+                + "</classLogger></logging></systemConfiguration>";
+        String tree = server.replace(" id=\"8\"", "").replace("DEBUG", "INFO");
+
+        ServerEdits.Finding finding = judgeOne(tree, server, tree);
+
+        assertEquals("logging/classLogger[package=org.example.mail]/level", finding.path());
+    }
+
     // --- helpers ---
 
     /**

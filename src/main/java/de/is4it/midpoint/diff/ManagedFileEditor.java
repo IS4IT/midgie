@@ -82,6 +82,27 @@ final class ManagedFileEditor {
      */
     Result edit(String text, PrismObject<? extends Objectable> file, List<ManagedProjection.Edit> edits)
             throws Refused {
+        try {
+            return editOnce(text, file, edits);
+        } catch (Refused refused) {
+            // Writing a name with the file's own prefix is a nicety; where the result does not read back, the
+            // element is written as prism spelled it, with the declaration it needs.
+            filePrefixes = false;
+            try {
+                return editOnce(text, file, edits);
+            } catch (Refused again) {
+                throw refused;
+            } finally {
+                filePrefixes = true;
+            }
+        }
+    }
+
+    /** Whether a name prism prefixed its own way is rewritten with the prefix the file binds to that namespace. */
+    private boolean filePrefixes = true;
+
+    private Result editOnce(String text, PrismObject<? extends Objectable> file, List<ManagedProjection.Edit> edits)
+            throws Refused {
         String lineEnd = text.contains("\r\n") ? "\r\n" : "\n";
         XmlTree.Element root = indexed(text);
         List<String> notes = new ArrayList<>();
@@ -111,6 +132,22 @@ final class ManagedFileEditor {
      */
     Result insert(String text, PrismObject<? extends Objectable> file, PrismObject<? extends Objectable> missing)
             throws Refused {
+        try {
+            return insertOnce(text, file, missing);
+        } catch (Refused refused) {
+            filePrefixes = false;
+            try {
+                return insertOnce(text, file, missing);
+            } catch (Refused again) {
+                throw refused;
+            } finally {
+                filePrefixes = true;
+            }
+        }
+    }
+
+    private Result insertOnce(String text, PrismObject<? extends Objectable> file,
+            PrismObject<? extends Objectable> missing) throws Refused {
         String lineEnd = text.contains("\r\n") ? "\r\n" : "\n";
         XmlTree.Element root = indexed(text);
         List<Splice> splices = new ArrayList<>();
@@ -356,6 +393,9 @@ final class ManagedFileEditor {
             serialized = prismContext.xmlSerializer().options(new SerializationOptions().skipContainerIds(true))
                     .serialize(added.value(), added.name());
             serialized = withoutDeclaredType(serialized, added.value());
+            if (filePrefixes) {
+                serialized = withPrefixesOf(scope, serialized);
+            }
         } catch (Exception e) {
             throw new Refused("the server's " + added.label() + " could not be written as XML (" + e.getMessage()
                     + ")");
@@ -414,6 +454,9 @@ final class ManagedFileEditor {
             serialized = prismContext.xmlSerializer().options(new SerializationOptions().skipContainerIds(true))
                     .serialize(edit.value(), element.name);
             serialized = withoutDeclaredType(serialized, edit.value());
+            if (filePrefixes) {
+                serialized = withPrefixesOf(element.outerScope(), serialized);
+            }
         } catch (Exception e) {
             throw new Refused("the server's " + edit.label() + " could not be written as XML (" + e.getMessage() + ")");
         }
@@ -527,6 +570,62 @@ final class ManagedFileEditor {
         }
         return new Splice(old.start, old.end,
                 fitted(serialized, fresh, old.outerScope(), indentOf(text, old.start), indentUnit(text, old), lineEnd));
+    }
+
+    /**
+     * {@code serialized} with the names prism prefixed its own way written the file's way: where the element
+     * binds a prefix to a namespace that {@code target} — the bindings where it will stand — binds under
+     * another prefix, or as its default, the tags use that one. So {@code type="c:RoleType"} becomes
+     * {@code type="RoleType"} in a file whose default namespace is the common one, as its author writes it,
+     * and no declaration has to be added for {@code c}. Only tags are rewritten; a prefix inside a value —
+     * a path, a script — stays, and keeps its declaration.
+     */
+    private static String withPrefixesOf(Map<String, String> target, String serialized) {
+        XmlTree.Element root = XmlTree.parse(serialized);
+        Map<String, String> renamed = new LinkedHashMap<>();
+        for (Map.Entry<String, String> binding : root.scope.entrySet()) {
+            String prefix = binding.getKey();
+            if (prefix.isEmpty() || prefix.equals("xml") || binding.getValue().equals(target.get(prefix))) {
+                continue;
+            }
+            if (binding.getValue().equals(target.get(""))) {
+                renamed.put(prefix, "");
+                continue;
+            }
+            for (Map.Entry<String, String> theirs : target.entrySet()) {
+                if (theirs.getValue().equals(binding.getValue()) && !root.scope.containsKey(theirs.getKey())) {
+                    renamed.put(prefix, theirs.getKey() + ":");
+                    break;
+                }
+            }
+        }
+        if (renamed.isEmpty()) {
+            return serialized;
+        }
+        List<int[]> tags = new ArrayList<>();
+        collectTags(root, tags);
+        tags.sort(Comparator.comparingInt((int[] tag) -> tag[0]).reversed());
+        StringBuilder out = new StringBuilder(serialized);
+        for (int[] tag : tags) {
+            String text = out.substring(tag[0], tag[1]);
+            for (Map.Entry<String, String> rename : renamed.entrySet()) {
+                text = text.replaceAll("(?<![\\w.:-])" + Pattern.quote(rename.getKey()) + ":(?=[A-Za-z_])",
+                        Matcher.quoteReplacement(rename.getValue()));
+            }
+            out.replace(tag[0], tag[1], text);
+        }
+        return out.toString();
+    }
+
+    /** The start and end tags under {@code element}, itself included, as ranges of the text. */
+    private static void collectTags(XmlTree.Element element, List<int[]> tags) {
+        tags.add(new int[] {element.start, element.startTagEnd});
+        if (!element.selfClosing) {
+            tags.add(new int[] {element.contentEnd, element.end});
+        }
+        for (XmlTree.Element child : element.children) {
+            collectTags(child, tags);
+        }
     }
 
     /**

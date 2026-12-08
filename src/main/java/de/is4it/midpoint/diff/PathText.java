@@ -5,6 +5,10 @@
  */
 package de.is4it.midpoint.diff;
 
+import com.evolveum.midpoint.prism.Item;
+import com.evolveum.midpoint.prism.PrismContainer;
+import com.evolveum.midpoint.prism.PrismContainerValue;
+import com.evolveum.midpoint.prism.PrismObject;
 import com.evolveum.midpoint.prism.path.ItemPath;
 import com.evolveum.midpoint.prism.path.ItemPathSegment;
 
@@ -20,6 +24,45 @@ import com.evolveum.midpoint.prism.path.ItemPathSegment;
 final class PathText {
 
     private PathText() {
+    }
+
+    /**
+     * {@code path}, a path into {@code object}, with each list entry named by its natural key where it has
+     * one — {@code logging/classLogger[package=org.example]/level} — rather than by its container id, which
+     * is a number the server gave it and says nothing to a reader. An entry without a key, or one
+     * {@code object} does not hold, keeps its number. For messages only: policy selectors and the summary
+     * format use {@link #of(ItemPath)}.
+     */
+    static String of(ItemPath path, PrismObject<?> object) {
+        StringBuilder text = new StringBuilder();
+        PrismContainerValue<?> at = object.getValue();
+        Item<?, ?> item = null;
+        for (Object segment : path.getSegments()) {
+            if (ItemPath.isId(segment)) {
+                Long id = ItemPath.toIdOrNull(segment);
+                PrismContainerValue<?> entry = (id != null && item instanceof PrismContainer<?> container)
+                        ? container.findValue(id) : null;
+                String key = (entry != null) ? NaturalKeys.keyOf((PrismContainer<?>) item, entry) : null;
+                text.append((key != null) ? "[" + key + "]"
+                        : (id != null) ? "[" + id + "]" : ItemPathSegment.toString(segment));
+                at = entry;
+                item = null;
+                continue;
+            }
+            if (!text.isEmpty()) {
+                text.append('/');
+            }
+            text.append(ItemPathSegment.toString(segment));
+            if (item instanceof PrismContainer<?> single && single.getValues().size() == 1) {
+                at = single.getValues().get(0); // a step through a single-valued container
+            } else if (item != null) {
+                at = null;
+            }
+            item = (at != null && ItemPath.isName(segment))
+                    ? at.findItem(com.evolveum.midpoint.prism.path.ItemName.fromQName(ItemPath.toName(segment)))
+                    : null;
+        }
+        return text.toString();
     }
 
     static String of(ItemPath path) {

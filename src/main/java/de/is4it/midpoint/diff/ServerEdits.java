@@ -144,7 +144,7 @@ final class ServerEdits {
             } else {
                 kind = sameValues(tree, deployed) ? Kind.SERVER_EDIT : Kind.BOTH;
             }
-            findings.add(new Finding(PathText.of(path), kind, render(server),
+            findings.add(new Finding(PathText.of(path, live), kind, render(server),
                     (deployed != null) ? render(deployed) : null, render(tree)));
         }
         return findings;
