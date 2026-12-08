@@ -326,13 +326,26 @@ final class Policy {
         }
     }
 
-    /** Map a {@code yes|no} import value, or {@code null} if unrecognised. */
-    private static Boolean importByName(String value) {
+    /** What an {@code import} rule says about an object. */
+    enum Import {
+        /** bring it in */
+        YES,
+        /** leave it out, and leave an object of the tree the part the tree declares */
+        NO,
+        /** bring it in only when an object of the tree refers to it */
+        IF_REFERENCED
+    }
+
+    /** Map a {@code yes|no|if-referenced} import value, or {@code null} if unrecognised. */
+    private static Import importByName(String value) {
         if ("yes".equalsIgnoreCase(value)) {
-            return Boolean.TRUE;
+            return Import.YES;
         }
         if ("no".equalsIgnoreCase(value)) {
-            return Boolean.FALSE;
+            return Import.NO;
+        }
+        if ("if-referenced".equalsIgnoreCase(value)) {
+            return Import.IF_REFERENCED;
         }
         return null;
     }
@@ -513,6 +526,25 @@ final class Policy {
      * every other object-level knob.
      */
     Boolean importFor(String type, String name, String oid) {
+        Import mode = importMode(type, name, oid);
+        if (mode == Import.YES) {
+            return Boolean.TRUE;
+        }
+        // if-referenced decides nothing by itself: an object of the tree is completed as without a rule, and
+        // one the tree has no file for is not listed.
+        return (mode == Import.NO) ? Boolean.FALSE : null;
+    }
+
+    /**
+     * Whether an object the tree has no file for is brought in because an object of the tree refers to it:
+     * where the rule for it says {@code if-referenced}, or {@code yes} anyway.
+     */
+    boolean importWhenReferenced(String type, String name, String oid) {
+        Import mode = importMode(type, name, oid);
+        return mode == Import.IF_REFERENCED || mode == Import.YES;
+    }
+
+    private Import importMode(String type, String name, String oid) {
         List<List<String>> identity = identityOf(type, name, oid);
         Rule chosen = null;
         for (Rule rule : rules) {
@@ -553,12 +585,14 @@ final class Policy {
     }
 
     /**
-     * Whether a more specific {@code import=no} rule takes every object of {@code type} away from {@code yes}:
+     * Whether a more specific {@code import=no} (or {@code if-referenced}) rule takes every object of {@code type}
+     * away from {@code yes}:
      * {@code *}{@code /* import=yes} under {@code ShadowType/* import=no} lists no shadow at all.
      */
     private boolean shadowedForType(Rule yes, String type) {
         for (Rule rule : rules) {
-            if (importRule(rule, type, "no") && rule.selector.size() == 2 && rule.selector.matches(List.of(type, "*"))
+            if ((importRule(rule, type, "no") || importRule(rule, type, "if-referenced"))
+                    && rule.selector.size() == 2 && rule.selector.matches(List.of(type, "*"))
                     && rule.selector.matches(List.of(type, "any other name")) && moreSpecific(rule, yes)) {
                 return true;
             }

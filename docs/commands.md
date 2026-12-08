@@ -117,6 +117,10 @@ Plans go to `$XDG_STATE_HOME/midgie/<deployment>/<timestamp>/` by default, keepi
 
 > There is no `--auto-rollback`. midPoint has no cross-object transaction, so unwinding a partly-applied tree can land you in a third state that is neither old nor new — and the failure that would trigger it is often the one that prevents it. The plan sitting on disk is what makes a considered rollback cheap.
 
+### References that point nowhere
+
+Before anything is written, `deploy` and a live `diff` warn of every reference whose target is neither an object of the run nor on the server: `RoleType/Sales Manager refers to 4f0c…91d2 (RoleType) at inducement/targetRef, which is neither in this run nor on the server`. When the tree holds the target in a file the run left out, the warning names the file. References inside expressions are read too — the `libraryRef` of a `<function>` call — and they count for the [apply order](#apply-order-and-fragments): an object is deployed after the function library it calls.
+
 ### Removing what the tree dropped
 
 On a tracked tree, `deploy` also removes the values the tree has dropped since the last deploy, in each object's own change and behind the same confirmation. It is opt-in, per server: see [Detecting what you removed](removal-detection.md).

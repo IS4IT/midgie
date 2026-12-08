@@ -1004,6 +1004,29 @@ class LiveIntegrationTest {
     }
 
     @Test
+    void deployWarnsOfAReferenceThatPointsNowhere(@TempDir Path dir) throws Exception {
+        assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
+        deleteDeployObjects();
+
+        String superuser = "00000000-0000-0000-0000-000000000004";
+        String nowhere = "a17e57e5-0000-0000-0000-00000000dead";
+        String untypedNowhere = "a17e57e5-0000-0000-0000-00000000beef";
+        Path file = dir.resolve("role.xml");
+        Files.writeString(file, splitRole(
+                "<inducement><targetRef oid=\"" + superuser + "\" type=\"RoleType\"/></inducement>"
+                + "<inducement><targetRef oid=\"" + nowhere + "\" type=\"RoleType\"/></inducement>"
+                // Without a type: the server is asked about any object of that OID.
+                + "<inducement><targetRef oid=\"" + superuser + "\"/></inducement>"
+                + "<inducement><targetRef oid=\"" + untypedNowhere + "\"/></inducement>"), StandardCharsets.UTF_8);
+
+        CliResult preview = run("deploy", file.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD, "--dry-run");
+
+        assertTrue(preview.err.contains("refers to " + nowhere + " (RoleType) at inducement"), preview.err);
+        assertTrue(preview.err.contains("refers to " + untypedNowhere), preview.err);
+        assertFalse(preview.err.contains("refers to " + superuser), "an object the server holds: " + preview.err);
+    }
+
+    @Test
     void pullEditsOnlyTheLinesOfAnItemTheServerChanged(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();

@@ -5,7 +5,7 @@
  */
 package de.is4it.midpoint.diff;
 
-import java.util.Set;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -14,16 +14,19 @@ import com.evolveum.midpoint.prism.PrismContext;
 import com.evolveum.midpoint.schema.MidPointPrismContextFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The OIDs an object points at, which order a deploy. */
+/**
+ * The references pointing out of an object, with the types they name: the ones prism holds as references, and
+ * the ones inside expressions, which a plain walk over the object never reaches.
+ */
 class ReferenceCollectorTest {
 
     private static final String NS = "http://midpoint.evolveum.com/xml/ns/public/common/common-3";
-    private static final String SELF = "55555555-0000-0000-0000-000000000000";
-    private static final String INDUCED = "55555555-0000-0000-0000-000000000001";
-    private static final String MEMBER_OF = "55555555-0000-0000-0000-000000000002";
-    private static final String ARCHETYPE = "55555555-0000-0000-0000-000000000003";
-    private static final String CREATOR = "55555555-0000-0000-0000-000000000004";
+    private static final String OID = "77777777-0000-0000-0000-00000000eeee";
+    private static final String LIBRARY = "77777777-0000-0000-0000-0000000000f1";
+    private static final String ROLE = "77777777-0000-0000-0000-0000000000f2";
+    private static final String ARCHETYPE = "77777777-0000-0000-0000-0000000000f3";
 
     private static PrismContext prismContext;
 
@@ -33,18 +36,42 @@ class ReferenceCollectorTest {
     }
 
     @Test
-    void referencesMidPointMaintainsDoNotOrderTheDeploy() throws Exception {
-        // An object exported from a server carries roleMembershipRef, archetypeRef and metadata; read as
-        // dependencies they ordered the role after everything it had been given and reported cycles.
-        String role = "<role xmlns=\"" + NS + "\" oid=\"" + SELF + "\"><name>R</name>"
-                + "<metadata><creatorRef oid=\"" + CREATOR + "\" type=\"UserType\"/></metadata>"
-                + "<inducement><targetRef oid=\"" + INDUCED + "\" type=\"RoleType\"/></inducement>"
-                + "<roleMembershipRef oid=\"" + MEMBER_OF + "\" type=\"RoleType\"/>"
-                + "<archetypeRef oid=\"" + ARCHETYPE + "\" type=\"ArchetypeType\"/>"
-                + "<roleMembershipRef oid=\"" + SELF + "\" type=\"RoleType\"/></role>";
+    void aReferenceCarriesTheTypeItNames() throws Exception {
+        List<ReferenceCollector.Reference> references = ReferenceCollector.typedReferences(prismContext.parseObject(
+                "<role xmlns=\"" + NS + "\" oid=\"" + OID + "\"><name>Help Desk</name>"
+                        + "<assignment><targetRef oid=\"" + ARCHETYPE + "\" type=\"ArchetypeType\"/></assignment>"
+                        + "<inducement><targetRef oid=\"" + ROLE + "\" type=\"RoleType\"/></inducement>"
+                        + "<inducement><targetRef oid=\"" + OID + "\" type=\"RoleType\"/></inducement></role>"));
 
-        Set<String> oids = ReferenceCollector.outboundOids(prismContext.parseObject(role));
+        assertEquals(2, references.size(), "the object's own OID is not a reference out of it: " + references);
+        assertEquals("ArchetypeType", byOid(references, ARCHETYPE).typeName());
+        assertEquals("assignment/targetRef", byOid(references, ARCHETYPE).path().replaceAll("\\[\\d+]", ""));
+        assertEquals("RoleType", byOid(references, ROLE).typeName());
+    }
 
-        assertEquals(Set.of(INDUCED), oids);
+    @Test
+    void theLibraryAFunctionCallIsFoundInsideAnExpression() throws Exception {
+        // The expression is a property value, a bean: prism's own walk stops at it.
+        List<ReferenceCollector.Reference> references = ReferenceCollector.typedReferences(prismContext.parseObject(
+                "<objectTemplate xmlns=\"" + NS + "\" oid=\"" + OID + "\"><name>Template</name>"
+                        + "<mapping><expression><function><libraryRef oid=\"" + LIBRARY + "\"/>"
+                        + "<name>fullName</name></function></expression>"
+                        + "<target><path>fullName</path></target></mapping></objectTemplate>"));
+
+        assertEquals(1, references.size(), references.toString());
+        assertEquals(LIBRARY, references.get(0).oid());
+        assertEquals("FunctionLibraryType", references.get(0).typeName(),
+                "a libraryRef that names no type can only be a function library");
+        assertTrue(references.get(0).path().startsWith("mapping"), references.get(0).path());
+        assertTrue(ReferenceCollector.outboundOids(prismContext.parseObject(
+                "<objectTemplate xmlns=\"" + NS + "\" oid=\"" + OID + "\"><name>Template</name>"
+                        + "<mapping><expression><function><libraryRef oid=\"" + LIBRARY + "\"/>"
+                        + "<name>fullName</name></function></expression>"
+                        + "<target><path>fullName</path></target></mapping></objectTemplate>")).contains(LIBRARY),
+                "and the deploy order follows it too");
+    }
+
+    private static ReferenceCollector.Reference byOid(List<ReferenceCollector.Reference> references, String oid) {
+        return references.stream().filter(reference -> reference.oid().equals(oid)).findFirst().orElseThrow();
     }
 }

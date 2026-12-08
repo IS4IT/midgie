@@ -222,6 +222,16 @@ final class TreeIndex {
         return true;
     }
 
+    /** A file of the tree describing the object with {@code oid}, or {@code null} when none carries that OID. */
+    File fileOf(String oid) {
+        for (Entry entry : entries) {
+            if (oid.equals(entry.oid())) {
+                return entry.file();
+            }
+        }
+        return null;
+    }
+
     /** {@code file} relative to the tree root, for messages; the path as given when it lies elsewhere. */
     String relative(File file) {
         Path path = canonical(file).toPath();

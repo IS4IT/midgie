@@ -66,6 +66,8 @@ class PullCliTest {
     void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/midpoint/ws/rest/roles", this::handle);
+        // What an OID is, is asked over every object; the stub holds roles only.
+        server.createContext("/midpoint/ws/rest/objects", this::handle);
         // No midgie-state table: the server does not track any tree.
         server.createContext("/midpoint/ws/rest/lookupTables",
                 exchange -> respond(exchange, 200, objectList(List.of())));
@@ -300,6 +302,29 @@ class PullCliTest {
         assertTrue(stderr.contains("does not track this tree"), stderr);
 
         assertEquals(original, Files.readString(file));
+    }
+
+    @Test
+    void anObjectTheTreeRefersToIsImportedWhereThePolicySaysIfReferenced(@TempDir Path dir) throws Exception {
+        String third = "cccccccc-0000-0000-0f00-00000000a003";
+        String fourth = "cccccccc-0000-0000-0f00-00000000a004";
+        String induces = "<inducement><targetRef oid=\"%s\" type=\"RoleType\"/></inducement>";
+        roles.put(OID, role(OID, "Pulled Role", induces.formatted(OTHER_OID)));
+        roles.put(OTHER_OID, role(OTHER_OID, "Induced Role", induces.formatted(third)));
+        roles.put(third, role(third, "Induced By The Induced", ""));
+        roles.put(fourth, role(fourth, "Nobody Refers To It", ""));
+        Path tree = write(dir, "tree/roles/a.xml", role(OID, "Pulled Role", induces.formatted(OTHER_OID)))
+                .getParent().getParent();
+        Path policy = write(dir, "midgie.policy", "RoleType/*  import=if-referenced\n");
+        Path imported = tree.resolve("imported");
+
+        assertEquals(0, pull(tree, "--import", "--import-dir", imported.toString(), "--policy", policy.toString()),
+                stderr);
+
+        assertEquals(List.of("Induced By The Induced." + third + ".xml", "Induced Role." + OTHER_OID + ".xml"),
+                names(imported.resolve("RoleType")), "what the tree needs, and what that needs in turn: " + stderr);
+        assertTrue(stderr.contains("referenced by RoleType/Pulled Role")
+                && stderr.contains("referenced by RoleType/Induced Role"), stderr);
     }
 
     @Test

@@ -133,6 +133,8 @@ public class PullCommand implements Callable<Integer> {
         final String restType;
         final PrismObject<? extends Objectable> live;
         DeployObject managed;
+        /** Why an object the tree has no file for is brought in. */
+        String why = "not in the tree yet";
 
         Candidate(String typeName, String restType, PrismObject<? extends Objectable> live) {
             this.typeName = typeName;
@@ -332,6 +334,7 @@ public class PullCommand implements Callable<Integer> {
                     candidates.put(live.getOid(), candidate);
                 }
             }
+            importReferenced(prismContext, client, candidates, schemaOids, unplaced);
         }
         LOG.debug("pull: {} object(s) in the run, {} candidate(s), whole tree: {}", units.size(), candidates.size(),
                 wholeTree);
@@ -367,6 +370,75 @@ public class PullCommand implements Callable<Integer> {
             markPulled(prismContext, client);
         }
         return exit;
+    }
+
+    /**
+     * Follow the references of the objects pull holds to objects it does not, and take in those the policy
+     * imports when referenced ({@code import=if-referenced}, or {@code yes}) — and then theirs, until nothing
+     * new turns up. That is how a tree gets what its objects need and nothing else of a type: the roles its
+     * archetypes induce, the function library a mapping calls.
+     *
+     * <p>What an OID is, is asked of the server over every object, since a reference often does not name its
+     * target's type; an object to keep is then read again from its own collection, as deploy reads it. A
+     * referenced object the policy does not import is only logged: a task's owner and a resource's connector
+     * are referenced by every tree and belong in none.
+     */
+    private void importReferenced(PrismContext prismContext, MidpointRestClient client,
+            Map<String, Candidate> candidates, Set<String> schemaOids, Map<String, DeployObject> unplaced)
+            throws Exception {
+        Set<String> asked = new HashSet<>();
+        Map<String, Integer> leftOut = new java.util.TreeMap<>();
+        List<Candidate> frontier = new ArrayList<>(candidates.values());
+        while (!frontier.isEmpty()) {
+            Map<String, String> wanted = new LinkedHashMap<>(); // oid -> who refers to it
+            for (Candidate candidate : frontier) {
+                for (ReferenceCollector.Reference reference : ReferenceCollector.typedReferences(candidate.live)) {
+                    if (!candidates.containsKey(reference.oid()) && !schemaOids.contains(reference.oid())
+                            && asked.add(reference.oid())) {
+                        wanted.put(reference.oid(), candidate.label());
+                    }
+                }
+            }
+            frontier = new ArrayList<>();
+            if (wanted.isEmpty()) {
+                break;
+            }
+            List<PrismObject<? extends Objectable>> found;
+            try {
+                found = LiveLookup.ofAnyType(prismContext, client, wanted.keySet());
+            } catch (MidpointRestClient.RestException e) {
+                note("note: the server could not be asked what the tree's objects refer to (" + e.getMessage()
+                        + "), so no object is brought in for being referenced.");
+                return;
+            }
+            for (PrismObject<? extends Objectable> object : found) {
+                String typeName = (object.getCompileTimeClass() != null)
+                        ? object.getCompileTimeClass().getSimpleName() : null;
+                ObjectTypes type = (typeName != null)
+                        ? ObjectTypes.getObjectTypeIfKnown(object.getCompileTimeClass()) : null;
+                String name = LiveLookup.nameOf(object);
+                if (type == null || type.getRestType() == null
+                        || !policy.importWhenReferenced(typeName, name, object.getOid())
+                        || unplaced.containsKey(typeName + "/" + name)) {
+                    LOG.debug("pull: {}/{} ({}) is referenced by {} and not imported", typeName, name,
+                            object.getOid(), wanted.get(object.getOid()));
+                    leftOut.merge(String.valueOf(typeName), 1, Integer::sum);
+                    continue;
+                }
+                PrismObject<? extends Objectable> whole = LiveLookup.byOid(prismContext, client,
+                        type.getClassDefinition(), type.getRestType(), object.getOid());
+                if (whole == null) {
+                    continue;
+                }
+                Candidate candidate = new Candidate(typeName, type.getRestType(), whole);
+                candidate.why = "referenced by " + wanted.get(object.getOid());
+                candidates.put(object.getOid(), candidate);
+                frontier.add(candidate);
+            }
+        }
+        if (!leftOut.isEmpty()) {
+            LOG.debug("pull: referenced by the tree and not imported, by type: {}", leftOut);
+        }
     }
 
     /**
@@ -534,7 +606,7 @@ public class PullCommand implements Callable<Integer> {
                 // An object the tree has no file for: written whole.
                 PrismObject<? extends Objectable> whole = ObjectSplitter.split(stripped.object(), null).remainder();
                 changes.add(new Change(layout.fileFor(candidate.typeName, candidate.name(), oid), null,
-                        writer.text(whole), "not in the tree yet"));
+                        writer.text(whole), candidate.why));
                 return changes;
             }
             List<Fragment> all = new ArrayList<>(inRun);

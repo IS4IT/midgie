@@ -509,6 +509,19 @@ class PolicyTest {
     }
 
     @Test
+    void ifReferencedImportsAnObjectOnlyForBeingReferredTo(@TempDir Path dir) throws Exception {
+        Policy policy = effective(dir, "RoleType/*  import=if-referenced", "OrgType/Head Office  import=no");
+
+        assertNull(policy.importFor("RoleType", "Manager", OID), "not for being on the server");
+        assertTrue(policy.importWhenReferenced("RoleType", "Manager", OID));
+        assertTrue(policy.importWhenReferenced("ArchetypeType", "Employee", OID), "a type imported anyway");
+        assertFalse(policy.importWhenReferenced("OrgType", "Head Office", OID));
+        assertFalse(policy.importWhenReferenced("UserType", "jdoe", OID), "no rule: not imported");
+        assertEquals(List.of(), policy.importTypes(List.of("RoleType")),
+                "and its type is not listed: the built-in yes for roles is overridden");
+    }
+
+    @Test
     void importIsAnObjectKnobOnlyPullReads(@TempDir Path dir) throws Exception {
         assertThrows(IOException.class, () -> load(dir, "RoleType/*/description  import=yes"));
         assertThrows(IOException.class, () -> load(dir, "RoleType/*  import=sometimes"));

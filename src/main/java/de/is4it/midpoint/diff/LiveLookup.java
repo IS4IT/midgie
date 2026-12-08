@@ -109,6 +109,20 @@ final class LiveLookup {
         return names;
     }
 
+    /**
+     * The objects among {@code oids}, whatever their type, in one search over every object — enough to tell what
+     * an OID is. They come as the search returns them: an item the server withheld is not read again, so read
+     * an object to keep with {@link #byOid} from its own collection.
+     */
+    static List<PrismObject<? extends Objectable>> ofAnyType(PrismContext prismContext, MidpointRestClient client,
+            Collection<String> oids) throws SchemaException, IOException {
+        if (oids.isEmpty()) {
+            return List.of();
+        }
+        ObjectQuery query = prismContext.queryFor(ObjectType.class).id(oids.toArray(new String[0])).build();
+        return search(prismContext, client, "objects", query, false);
+    }
+
     private static List<PrismObject<? extends Objectable>> search(PrismContext prismContext,
             MidpointRestClient client, String restType, ObjectQuery query)
             throws SchemaException, IOException {

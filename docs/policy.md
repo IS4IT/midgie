@@ -66,7 +66,7 @@ What differs per stage belongs in the tree, not under `never`: a stage's own `de
 
 ## `import`
 
-**`import=yes|no`** is an object-level knob only [`midgie pull --import`](pull.md#which-objects-are-imported) reads: whether it brings in what the tree does not hold of the object. `no` keeps an object the part of it the tree declares, and keeps one the tree has no file for out of it. `yes` has an object the tree has no file for written into the import folder, and makes `pull --import` list every object of the types its selector names. Without a rule, what is missing of an object in the run is brought in, and an object the tree has no file for is not.
+**`import=yes|if-referenced|no`** is an object-level knob only [`midgie pull --import`](pull.md#which-objects-are-imported) reads: whether it brings in what the tree does not hold of the object. `no` keeps an object the part of it the tree declares, and keeps one the tree has no file for out of it. `yes` has an object the tree has no file for written into the import folder, and makes `pull --import` list every object of the types its selector names. `if-referenced` has an object the tree has no file for written only when an object of the tree refers to it, and what that one refers to in turn; for an object the tree already has it changes nothing. Without a rule, what is missing of an object in the run is brought in, and an object the tree has no file for is not.
 
 ```
 RoleType/*               import=no

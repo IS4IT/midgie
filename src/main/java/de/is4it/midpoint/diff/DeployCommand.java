@@ -171,6 +171,9 @@ public class DeployCommand implements Callable<Integer> {
     /** Which folders the config files' profiles work on, and the profile this run was given. */
     private ConfigDefaults.Layout layout = ConfigDefaults.Layout.NONE;
 
+    /** The tree's object files, or {@code null} when nothing says where the tree ends or it cannot be read. */
+    private TreeIndex treeIndex;
+
     @Option(names = "--revert-server-changes",
             description = "Deploy an object even where the change undoes an edit made on the server that the tree "
                     + "has never seen. On a server the tree is pulled from, such an object is otherwise refused.")
@@ -597,6 +600,7 @@ public class DeployCommand implements Callable<Integer> {
             LOG.debug("{} apply unit(s); mode={}", units.size(), planDir != null ? "plan" : "apply");
 
             findFilesOutsideRun(prismContext, units);
+            warnOfDanglingReferences(prismContext, client, units);
             Tracking tracking = resolveTracking(prismContext, client);
             List<RemovalDetector.Removal> removals = findRemovals(prismContext, tracking, units);
             settleMultiValue(tracking);
@@ -1313,6 +1317,7 @@ public class DeployCommand implements Callable<Integer> {
      * compare against and is taken as complete, as every run was before the check existed.
      */
     private void findFilesOutsideRun(PrismContext prismContext, List<DeployObject> units) {
+        treeIndex = null;
         File root = TreeIndex.rootFor(paths);
         if (root == null) {
             LOG.debug("no tree root for {}: every object counts as complete", paths);
@@ -1331,6 +1336,7 @@ public class DeployCommand implements Callable<Integer> {
             }
             return;
         }
+        treeIndex = index;
         filesOutsideRun.putAll(index.outsideRun(units, paths));
         for (Map.Entry<DeployObject, List<File>> entry : filesOutsideRun.entrySet()) {
             DeployObject unit = entry.getKey();
@@ -1348,6 +1354,26 @@ public class DeployCommand implements Callable<Integer> {
                 note("note: " + unit.objectPath() + " also has " + files + "; deploying part of an object "
                         + "applies only that part.");
             }
+        }
+    }
+
+    /**
+     * Say which references of the run's objects point at nothing: an OID that is neither an object of this run
+     * nor on the server ({@link ReferenceCheck}). A target the tree holds in a file outside the run is named,
+     * since deploying that file is the fix.
+     */
+    private void warnOfDanglingReferences(PrismContext prismContext, MidpointRestClient client,
+            List<DeployObject> units) {
+        for (ReferenceCheck.Dangling dangling
+                : ReferenceCheck.dangling(units, OidComments.serverLookup(prismContext, client))) {
+            ReferenceCollector.Reference reference = dangling.reference();
+            File elsewhere = (treeIndex != null) ? treeIndex.fileOf(reference.oid()) : null;
+            String what = reference.oid() + ((reference.typeName() != null) ? " (" + reference.typeName() + ")" : "");
+            warn(dangling.unit().objectPath() + " refers to " + what + " at " + reference.path() + ", which is "
+                    + ((elsewhere != null)
+                            ? "not on the server; the tree has it in " + treeIndex.relative(elsewhere)
+                                    + ", outside this run — deploy that too"
+                            : "neither in this run nor on the server (or not visible to this account)") + ".");
         }
     }
 

@@ -82,10 +82,12 @@ To take over one item, move its element from the imported file into a file of yo
 
 The policy's `import` knob decides, per object:
 
-| | without a rule | `import=yes` | `import=no` |
-|---|---|---|---|
-| an object in the run | what is missing of it is brought in | the same | left the part of it the tree declares |
-| an object the tree has no file for | not imported | imported (whole-tree runs) | not imported |
+| | without a rule | `import=yes` | `import=if-referenced` | `import=no` |
+|---|---|---|---|---|
+| an object in the run | what is missing of it is brought in | the same | the same | left the part of it the tree declares |
+| an object the tree has no file for | not imported | imported | imported when an object of the tree refers to it | not imported |
+
+Objects the tree has no file for are only looked for on a run over the whole tree.
 
 ```
 # roles are curated by hand here: nothing is added to them, and no new ones come in
@@ -97,6 +99,15 @@ UserType/svc-reporting  import=yes
 ```
 
 An `import=yes` rule makes `pull --import` list every object of the types its selector names. midgie ships `import=yes` for the types that hold configuration — system configuration, security and value policies, archetypes, roles, services, object templates and collections, dashboards, reports, function libraries, resources, connector hosts, lookup tables, marks, policies, message templates, forms, certification definitions, schemas, tasks and sequences — and for none of the types that hold data or belong to one server (users, shadows, cases, nodes, connectors, orgs, …). A line of your own with the same selector overrides one of them (`TaskType/*  import=no`), and the [whole list](policy.md#built-in-rules) is in the policy `init --write-policy` writes. A type the server does not serve, such as one that is new in a later midPoint line, is skipped. A rule naming an object by OID decides for that object but never makes `pull` list a type. midgie's own [state](removal-detection.md) is never imported.
+
+**`if-referenced` brings in what the tree needs and nothing else of a type.** `pull --import` follows the references of the objects it holds — an inducement's target, a resource an archetype constructs, the function library a mapping calls — and takes in a target the policy imports when referenced; then that object's references, until nothing new turns up. So a tree can hold the roles its archetypes induce without every role of the server:
+
+```
+RoleType/*  import=if-referenced
+OrgType/*   import=if-referenced
+```
+
+A reference to something the policy does not import — a task's owner, a resource's connector — is left as it is; `-v` lists them. A reference inside a script, by a name or an OID in its code, is not followed.
 
 `import=no` is how an object stays partial on purpose. Without it, `--import` fills up every object in the run: pull a folder holding one fragment of the system configuration with `--import`, and the other 95% arrives in `imported/`. Either leave `--import` off for such a run, or say `SystemConfigurationType/*  import=no`.
 
