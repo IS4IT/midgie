@@ -1023,11 +1023,18 @@ public class PullCommand implements Callable<Integer> {
         throw new IllegalArgumentException("no object type " + typeName);
     }
 
-    /** {@code file} relative to the working directory when it lies beneath it, as git shows it. */
-    private static String shown(File file) {
+    /**
+     * {@code file} relative to the working directory when it lies beneath it, as git shows it. The working
+     * directory itself is shown whole: relative to itself it is the empty string, which left a note saying
+     * "part of the tree in , so" when the tree's root was where midgie ran.
+     */
+    static String shown(File file) {
         java.nio.file.Path cwd = new File(System.getProperty("user.dir", ".")).getAbsoluteFile().toPath().normalize();
         java.nio.file.Path path = file.getAbsoluteFile().toPath().normalize();
-        return path.startsWith(cwd) ? cwd.relativize(path).toString() : path.toString();
+        if (!path.startsWith(cwd) || path.equals(cwd)) {
+            return path.toString();
+        }
+        return cwd.relativize(path).toString();
     }
 
     /**

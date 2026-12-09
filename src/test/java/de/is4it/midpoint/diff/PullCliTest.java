@@ -81,6 +81,15 @@ class PullCliTest {
     }
 
     @Test
+    void theWorkingDirectoryItselfIsShownWholeNotAsNothing() {
+        // Relative to itself the working directory is "", which made the note on a part-of-the-tree import
+        // read "part of the tree in , so" when the tree's root was where midgie ran.
+        java.io.File cwd = new java.io.File(System.getProperty("user.dir"));
+        assertEquals(cwd.getAbsoluteFile().toPath().normalize().toString(), PullCommand.shown(cwd));
+        assertEquals("src", PullCommand.shown(new java.io.File(cwd, "src")));
+    }
+
+    @Test
     void aPlainPullCreatesNothingAndSaysWhatImportWouldBring(@TempDir Path dir) throws Exception {
         roles.put(OID, role(OID, "Pulled Role", "<description>curated</description>"
                 + "<documentation>server only</documentation>"));
