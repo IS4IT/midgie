@@ -748,11 +748,17 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
         Map<String, File> origin = rawOrigin;
         for (String name : profiles) {
             for (String segment : name.split("\\.", -1)) {
-                if (!PROFILE_SEGMENT.matcher(segment).matches() || "midgie".equals(segment)
-                        || known.contains(segment)) {
+                // A part named like a key would make a key mean two things: crm.user the user of profile crm,
+                // or profile crm.user; crm.sources the sources of crm, or profile crm.sources.
+                boolean isKey = "midgie".equals(segment) || known.contains(segment) || SOURCES_KEY.equals(segment)
+                        || PROFILES_KEY.equals(segment);
+                if (!PROFILE_SEGMENT.matcher(segment).matches() || isKey) {
                     throw new IOException(declaredIn.get(name) + " declares the profile '" + name + "', which cannot "
-                            + "be a profile name: use letters, digits, '-' and '_', a '.' between levels (crm.prod), "
-                            + "and no option's name.");
+                            + "be a profile name: " + (isKey
+                                    ? "'" + segment + "' is the name of a setting, and " + name + ".… would read as "
+                                            + "that setting of the profile above it"
+                                    : "use letters, digits, '-' and '_', with a '.' between levels (crm.prod)")
+                            + ".");
                 }
             }
         }

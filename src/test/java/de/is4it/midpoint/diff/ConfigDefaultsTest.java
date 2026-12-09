@@ -399,6 +399,36 @@ class ConfigDefaultsTest {
     }
 
     @Test
+    void aSiblingsKeysDoNotApply(@TempDir Path dir) throws Exception {
+        // crm.dev is next to crm.prod, not above it: only crm's own keys come with crm.prod.
+        Path user = write(dir, "user.properties", "profiles = crm.dev, crm.prod", "crm.user = alice",
+                "crm.dev.user = bob");
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                user.toFile());
+        defaults.validate(Main.commandLine());
+
+        defaults.select("crm.prod");
+        assertEquals("alice", value(defaults, "deploy", "--user"));
+        defaults.select("crm.dev");
+        assertEquals("bob", value(defaults, "deploy", "--user"));
+        defaults.select("crm");
+        assertEquals("alice", value(defaults, "deploy", "--user"));
+    }
+
+    @Test
+    void aNamePartNamedLikeASettingIsRefused(@TempDir Path dir) throws Exception {
+        for (String declared : List.of("crm.tech, crm.user", "crm.sources", "profiles.dev", "user",
+                "crm.midgie")) {
+            Path user = write(dir, "user.properties", "profiles = " + declared);
+            ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                    user.toFile());
+            IOException refused = assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()),
+                    declared);
+            assertTrue(refused.getMessage().contains("is the name of a setting"), refused.getMessage());
+        }
+    }
+
+    @Test
     void aNestedNameIsCheckedLevelByLevel(@TempDir Path dir) throws Exception {
         for (String[] lines : List.of(new String[] {"profiles = crm.prod", "crm.prod.yes = true"},
                 new String[] {"profiles = crm.url"}, new String[] {"profiles = crm..prod"},
