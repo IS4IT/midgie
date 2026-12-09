@@ -660,6 +660,10 @@ public class DeployCommand implements Callable<Integer> {
             writeRollbackPlan(client, tracking);
             checkOrphans(prismContext, client);
             reportOrphans();
+            if (uncommittedNote != null) {
+                // Last, where it cannot scroll away above the run's rows: it qualifies what was just recorded.
+                trackingNote(uncommittedNote);
+            }
             return exit;
         } catch (Exception e) {
             String message = (e.getMessage() != null) ? e.getMessage() : e.toString();
@@ -857,7 +861,7 @@ public class DeployCommand implements Callable<Integer> {
         GitRevision git = identity.git();
         String current = git.head();
         if (current != null && git.isDirty()) {
-            trackingNote("note: the tree has uncommitted changes; a changed file is recorded as its committed "
+            uncommittedNote = ("note: the tree has uncommitted changes; a changed file is recorded as its committed "
                     + "version, marked dirty, which does not describe exactly what was deployed.");
         }
         // The paths this run deploys, as the repository knows them: every file row inside them is this
@@ -2488,6 +2492,9 @@ public class DeployCommand implements Callable<Integer> {
      * A note about how removal tracking is set up for this run. Worth saying to someone deploying; to someone
      * running {@code diff} it is the same sentence on every call about a step they are not taking.
      */
+    /** Said at the end of the run, when the tree had uncommitted changes as it was deployed. */
+    private String uncommittedNote;
+
     private void trackingNote(String message) {
         if (asDiff) {
             LOG.debug(message);

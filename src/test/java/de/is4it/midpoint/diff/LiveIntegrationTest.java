@@ -1027,6 +1027,31 @@ class LiveIntegrationTest {
     }
 
     @Test
+    void theNoteAboutUncommittedChangesComesLast(@TempDir Path dir) throws Exception {
+        assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
+        deleteDeployObjects();
+        assertEquals(0, run("init", "--create-state", "--url", HOST, "-u", USER, "-p", PASSWORD).exit);
+
+        Path tree = Files.createDirectories(dir.resolve("tree"));
+        Path file = tree.resolve("role.xml");
+        Files.writeString(file, splitRole("<description>Berlin</description>"), StandardCharsets.UTF_8);
+        assumeTrue(git(tree, "init", "-q", ".") == 0, "git not available — skipping");
+        commit(tree, "tree");
+        Files.writeString(file, splitRole("<description>Leipzig</description>"), StandardCharsets.UTF_8);
+
+        CliResult deployed = runInterleaved("deploy", tree.toString(), "--url", HOST, "-u", USER, "-p", PASSWORD,
+                "--yes", "--no-rollback-plan");
+
+        assertEquals(0, deployed.exit, deployed.out);
+        List<String> lines = deployed.out.lines().filter(line -> !line.isBlank()).toList();
+        assertTrue(lines.get(lines.size() - 1).contains("the tree has uncommitted changes"),
+                "the last line, where it does not scroll away: " + deployed.out);
+        assertEquals(1, lines.stream().filter(line -> line.contains("uncommitted changes")).count(), deployed.out);
+
+        deleteDeployObjects();
+    }
+
+    @Test
     void pullEditsOnlyTheLinesOfAnItemTheServerChanged(@TempDir Path dir) throws Exception {
         assumeTrue(rigUp, "midPoint rig not reachable at " + HOST + " — skipping live integration tests");
         deleteDeployObjects();

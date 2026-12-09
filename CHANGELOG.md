@@ -22,6 +22,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The note that the tree has uncommitted changes comes last.** It said near the top of a deploy that changed files are recorded as their committed version, and scrolled away under the objects' rows; it is the run's last line now.
+
 - **A list entry is named by its key, not its number.** The change summary, the notes and the warnings of `deploy` and `diff` wrote an entry of a list as the server numbers it, `logging/classLogger[8]/level`. Where the list has a natural key and the entry fills it in, they name it by that now: `logging/classLogger[package=org.example.mail]/level`. An entry without a key keeps its number, and the `xml` and `json` formats — what is sent to the server — are unchanged.
 - **References inside expressions count for the apply order.** The `libraryRef` of a `<function>` evaluator, and other references held inside an expression, were invisible to deploy: an object could be deployed before the function library it calls. They are read now.
 - **`--scope full` applies only when the run holds every file of the object.** Full scope deletes what the object's files leave out, so deploying one file of an object described by several deleted what the others declare. `deploy` and a live `diff` now read the identity of every object file in the tree (the tree-local config's folder, or the git checkout) and deploy an object with files outside the run under `--scope present`, naming those files in a note; deploy them together and full scope applies. Paths outside any checkout and tree-local config keep full scope as before. The note about an object split across files is printed on untracked runs too now, and names the files from the tree root.
