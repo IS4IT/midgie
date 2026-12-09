@@ -107,11 +107,11 @@ final class Exclusions {
                 for (PrismContainerValue<?> value : nested.getValues()) {
                     // An empty value the server holds is content — a task's <work><cleanup/></work> says which
                     // work it does — so only a value emptied by taking things out goes.
-                    if (value.isEmpty()) {
+                    if (value.hasNoItems()) {
                         continue;
                     }
                     clean(value, path, protectedPaths, incompletePaths);
-                    if (value.isEmpty()) {
+                    if (value.hasNoItems()) {
                         emptied.add(value);
                     }
                 }

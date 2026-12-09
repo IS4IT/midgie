@@ -140,7 +140,7 @@ final class ObjectSplitter {
         }
         PrismContainerValue<?> value = container.getValues().get(0);
         subtract(value, declared.getValues().get(0), path, drift, conflicts);
-        if (value.isEmpty()) {
+        if (value.hasNoItems()) {
             removeValue(container, value);
         }
     }
@@ -167,7 +167,7 @@ final class ObjectSplitter {
             if (key != null && NaturalKeys.carries(key, value) && NaturalKeys.carries(key, match)) {
                 List<Item<?, ?>> keyItems = keyItems(key, value);
                 subtract(value, match, path, drift, conflicts);
-                if (value.isEmpty()) {
+                if (value.hasNoItems()) {
                     removeValue(container, value);
                 } else {
                     // The file declared the key, so subtracting took it out; the union needs it to pair this

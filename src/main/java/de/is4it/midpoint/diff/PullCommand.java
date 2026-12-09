@@ -641,8 +641,12 @@ public class PullCommand implements Callable<Integer> {
                 return changes;
             }
             if (!importNew) {
-                LOG.debug("pull: {} holds {} on the server, which no file declares", candidate.label(),
-                        itemNames(split.remainder()));
+                if (LOG.isDebugEnabled()) {
+                    List<String> leaves = new ArrayList<>();
+                    leafPaths(split.remainder().getValue(), "", leaves);
+                    LOG.debug("pull: {} holds {} on the server, which no file declares", candidate.label(),
+                            String.join(", ", leaves));
+                }
                 withMore++;
                 return changes;
             }
@@ -764,6 +768,26 @@ public class PullCommand implements Callable<Integer> {
             changes.add(change);
         }
         return true;
+    }
+
+    /** The paths of the values under {@code value}, list entries named by their key where they fill one in. */
+    private static void leafPaths(com.evolveum.midpoint.prism.PrismContainerValue<?> value, String prefix,
+            List<String> out) {
+        for (com.evolveum.midpoint.prism.Item<?, ?> item : value.getItems()) {
+            String path = (prefix.isEmpty() ? "" : prefix + "/") + item.getElementName().getLocalPart();
+            if (prefix.isEmpty() && "name".equals(item.getElementName().getLocalPart())) {
+                continue;
+            }
+            if (item instanceof com.evolveum.midpoint.prism.PrismContainer<?> container) {
+                for (com.evolveum.midpoint.prism.PrismContainerValue<?> entry : container.getValues()) {
+                    String key = NaturalKeys.keyOf(container, entry);
+                    leafPaths(entry, path + ((key != null) ? "[" + key + "]"
+                            : (container.getValues().size() > 1) ? "[…]" : ""), out);
+                }
+            } else {
+                out.add(path);
+            }
+        }
     }
 
     /** The top-level items of {@code object} other than its name, as one short phrase. */

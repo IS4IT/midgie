@@ -109,6 +109,21 @@ class ObjectSplitterTest {
     }
 
     @Test
+    void aKeyedEntryTheFileDeclaresWholeLeavesNothingBehind() throws Exception {
+        // The server numbers its entries; the file does not. Once the file's part is taken out of the server's
+        // entry, its key and its id are all that is left, and neither is something the tree lacks.
+        PrismObject<? extends Objectable> live = parse(sysconfig("<logging>"
+                + "<classLogger id=\"1\"><level>DEBUG</level><package>p.one</package></classLogger>"
+                + "</logging>"));
+        PrismObject<? extends Objectable> managed = parse(sysconfig("<logging>"
+                + "<classLogger><level>DEBUG</level><package>p.one</package></classLogger></logging>"));
+
+        ObjectSplitter.Split split = ObjectSplitter.split(live, managed);
+
+        assertFalse(split.hasContent(), new ImportWriter(prismContext).text(split.remainder()));
+    }
+
+    @Test
     void anEntryEqualToTheFilesStaysWithTheFile() throws Exception {
         PrismObject<? extends Objectable> live = parse(role(inducement("11111111-0000-0000-0000-000000000001")
                 + inducement("11111111-0000-0000-0000-000000000002")));
