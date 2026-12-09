@@ -278,9 +278,10 @@ final class IdeaProject {
     /**
      * Add or update one Studio environment per entry of {@code environments} in {@code dir/.idea/midpoint.xml},
      * matched by name, and keep that file out of git through {@code .idea/.gitignore}. Returns what was done,
-     * one sentence per line.
+     * one sentence per line; {@code treeFile} is where the profiles are defined, for those sentences to name.
      */
-    static List<String> writeEnvironments(File dir, List<Environment> environments) throws IOException {
+    static List<String> writeEnvironments(File dir, List<Environment> environments, File treeFile)
+            throws IOException {
         File state = new File(dir, STUDIO_STATE);
         File ideaDir = state.getParentFile();
         if (!ideaDir.isDirectory() && !ideaDir.mkdirs()) {
@@ -314,21 +315,32 @@ final class IdeaProject {
 
         List<String> said = new ArrayList<>();
         if (!added.isEmpty()) {
-            said.add("Added the Studio environment(s) " + String.join(", ", added) + " to " + state + ".");
+            said.add("Added " + environments(added) + " to " + state + ", for the "
+                    + (added.size() == 1 ? "profile" : "profiles") + " defined in " + treeFile + ".");
         }
         if (!updated.isEmpty()) {
-            said.add("Updated the server of the Studio environment(s) " + String.join(", ", updated) + " in "
-                    + state + ".");
+            said.add("Changed the server of " + environments(updated) + " in " + state + " to match the "
+                    + (updated.size() == 1 ? "profile" : "profiles") + " defined in " + treeFile + ".");
         }
         if (!unchanged.isEmpty()) {
-            said.add("The Studio environment(s) " + String.join(", ", unchanged) + " in " + state
-                    + " already go where the profiles do.");
+            said.add(capitalized(environments(unchanged)) + " in " + state + " already "
+                    + (unchanged.size() == 1 ? "matches the profile" : "match the profiles") + " defined in "
+                    + treeFile + ".");
         }
         String ignored = ignoreStudioState(ideaDir);
         if (ignored != null) {
             said.add(ignored);
         }
         return said;
+    }
+
+    /** "the Studio environment dev", or "the Studio environments dev, prod". */
+    private static String environments(List<String> names) {
+        return "the Studio environment" + (names.size() == 1 ? " " : "s ") + String.join(", ", names);
+    }
+
+    private static String capitalized(String text) {
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
 
     private static Document newDocument() throws IOException {

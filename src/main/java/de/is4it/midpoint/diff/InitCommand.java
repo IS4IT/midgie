@@ -523,6 +523,7 @@ public class InitCommand implements Callable<Integer> {
                     + "cannot name one.");
         }
         File project = plan.project();
+        File treeFile = plan.treeFile();
         if (plan.step() == LayoutStep.MOVE) {
             List<String> names = new ArrayList<>();
             for (File entry : plan.entries()) {
@@ -532,6 +533,7 @@ public class InitCommand implements Callable<Integer> {
                     "The tree is at the root of %s. Move it into %s/ (%s)? [y/N] ", project, IdeaProject.TREE_DIR,
                     String.join(", ", names))) {
                 File target = IdeaProject.moveTree(project, plan.entries());
+                treeFile = new File(target, ConfigDefaults.TREE_FILE);
                 status("Moved " + String.join(", ", names) + " into " + target + ". Commit the move before the "
                         + "next pull or deploy, and run midgie from " + target + " from now on. Rollback plans of "
                         + "deploys made before stay with the old paths.");
@@ -549,7 +551,7 @@ public class InitCommand implements Callable<Integer> {
 
         status(IdeaProject.writePom(project, version));
         if (!plan.environments().isEmpty()) {
-            for (String line : IdeaProject.writeEnvironments(project, plan.environments())) {
+            for (String line : IdeaProject.writeEnvironments(project, plan.environments(), treeFile)) {
                 status(line);
             }
             File state = new File(project, IdeaProject.STUDIO_STATE);

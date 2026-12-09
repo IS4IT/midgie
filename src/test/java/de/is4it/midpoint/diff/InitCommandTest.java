@@ -844,7 +844,8 @@ class InitCommandTest {
                 () -> run("init", "--write-idea", project.toString()));
         assertEquals(0, again.exit, again.err);
         assertTrue(again.out.contains("already names midPoint"), again.out);
-        assertTrue(again.out.contains("already go where the profiles do"), again.out);
+        assertTrue(again.out.contains("The Studio environment dev in ") && again.out.contains(
+                " already matches the profile defined in " + project.resolve(".midgie.properties")), again.out);
         assertEquals(1, countOf(Files.readString(project.resolve(".gitignore"), StandardCharsets.UTF_8),
                 "/credentials.kdbx"), "Studio's credentials are ignored once");
         assertFalse(Files.exists(project.resolve("objects")), "not asked, so the tree stays: " + again.out);
