@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`init --write-idea` sets a project up for IntelliJ IDEA and midPoint Studio.** It writes a `pom.xml` that puts midPoint's schema on the project's classpath, where Studio looks for it, and a Studio environment for every profile the tree's `.midgie.properties` declares, going to the server your config gives it; `.idea/midpoint.xml` is added to `.idea/.gitignore`. Run again, it changes an existing pom's `midpoint.version` and the profiles' environments, nothing else.
+
 ### Fixed
 
 - **XML that is not midPoint's is passed over without a warning.** A file whose root element is in another namespace, a Maven `pom.xml` say, no longer earns a warning on every run; it is named with `-v`. A file without a namespace keeps its warning: that is usually a midPoint object missing its `xmlns`.

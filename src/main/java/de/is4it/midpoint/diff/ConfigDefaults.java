@@ -263,6 +263,30 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
     }
 
     /**
+     * The profile names {@code file} itself declares, in the order written: for a tree's file, the profiles
+     * that tree says it has, without those of other trees a user's own file may also declare.
+     */
+    List<String> profilesDeclaredIn(File file) {
+        List<String> names = new ArrayList<>();
+        for (Map.Entry<String, File> entry : declaredIn.entrySet()) {
+            if (sameFile(entry.getValue(), file)) {
+                names.add(entry.getKey());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * The files' value for {@code option} as {@code command} would see it under the selected profile, or
+     * {@code null}. The files only: an environment variable such as {@code MIDPOINT_URL} describes the process
+     * it is set in, not the profile.
+     */
+    String fileValue(String option, String command) {
+        String value = valueFor(option, command);
+        return (value != null && !value.isBlank()) ? value.strip() : null;
+    }
+
+    /**
      * The profile or level {@code key} belongs to by its prefix — the longest one, so {@code crm.prod.url} is
      * {@code crm.prod}'s and {@code crm.user} is {@code crm}'s — or {@code null} for a plain key.
      */

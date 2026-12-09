@@ -740,6 +740,146 @@ class InitCommandTest {
         return true;
     }
 
+    // --- --write-idea ---
+
+    @Test
+    void writeIdeaWritesAPomAndAStudioEnvironmentPerProfileOfTheTree(@TempDir Path dir) throws Exception {
+        Path project = Files.createDirectories(dir.resolve("project"));
+        Path tree = Files.createDirectories(project.resolve("objects"));
+        Files.writeString(tree.resolve(".midgie.properties"), "profiles = dev, prod\n", StandardCharsets.UTF_8);
+        // The user's file says where the profiles go, and declares one of another tree, which stays out.
+        Result result = withUserConfig(dir, """
+                profiles = other
+                dev.url = http://dev.example/midpoint/ws/rest
+                dev.insecure = true
+                other.url = http://other.example/midpoint
+                """, tree, () -> run("init", "--write-idea", project.toString()));
+
+        assertEquals(0, result.exit, result.err);
+        assertTrue(requests.isEmpty(), "no server was needed: " + requests);
+
+        String pom = Files.readString(project.resolve("pom.xml"), StandardCharsets.UTF_8);
+        assertTrue(pom.contains("<midpoint.version>" + VersionSupport.compileTimeVersion() + "</midpoint.version>"),
+                pom);
+        assertTrue(pom.contains("<artifactId>model-impl</artifactId>"), pom);
+        Io.parseXmlFile(project.resolve("pom.xml").toFile());   // well-formed, or Maven refuses it too
+        assertEquals("rw-r--r--", java.nio.file.attribute.PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(project.resolve("pom.xml"))), "project content, not a secret");
+
+        String studio = Files.readString(project.resolve(".idea/midpoint.xml"), StandardCharsets.UTF_8);
+        assertTrue(studio.contains("<component name=\"EnvironmentManager\">"), studio);
+        assertTrue(studio.contains("<option name=\"name\" value=\"dev\"/>"), studio);
+        assertTrue(studio.contains("<option name=\"url\" value=\"http://dev.example/midpoint\"/>"),
+                "Studio wants midPoint's address, without the REST suffix midgie also takes: " + studio);
+        assertTrue(studio.contains("<option name=\"ignoreSslErrors\" value=\"true\"/>"), studio);
+        assertFalse(studio.contains("other.example"), "a profile only the user's file declares: " + studio);
+        assertTrue(result.out.contains("No Studio environment for prod"), result.out);
+
+        String gitignore = Files.readString(project.resolve(".idea/.gitignore"), StandardCharsets.UTF_8);
+        assertTrue(gitignore.contains("/midpoint.xml"), gitignore);
+        assertTrue(gitignore.contains("/workspace.xml"), "IntelliJ's own entries, which it no longer adds: "
+                + gitignore);
+
+        // What midgie writes for the editor, midgie must pass over in the tree.
+        Files.copy(project.resolve("pom.xml"), tree.resolve("pom.xml"));
+        Result deploy = run("deploy", tree.toString());
+        assertFalse(deploy.err.contains("pom.xml"), deploy.err);
+    }
+
+    @Test
+    void reRunningWriteIdeaChangesOnlyTheVersionAndTheProfilesEnvironments(@TempDir Path dir) throws Exception {
+        Path project = Files.createDirectories(dir.resolve("project"));
+        Files.writeString(project.resolve(".midgie.properties"), "profiles = dev\n", StandardCharsets.UTF_8);
+        String ownPom = IdeaProject.pomFor("mine", "4.10.0").replace("</dependencies>",
+                "    <dependency><groupId>x</groupId><artifactId>my-connector</artifactId></dependency>\n"
+                        + "    </dependencies>");
+        Files.writeString(project.resolve("pom.xml"), ownPom, StandardCharsets.UTF_8);
+        Files.setPosixFilePermissions(project.resolve("pom.xml"),
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--"));
+        Files.createDirectories(project.resolve(".idea"));
+        Files.writeString(project.resolve(".idea/midpoint.xml"), """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <project version="4">
+                  <component name="EnvironmentManager">
+                    <option name="environments">
+                      <list>
+                        <Environment>
+                          <option name="id" value="keep-this-id" />
+                          <option name="name" value="dev" />
+                          <option name="url" value="http://old.example/midpoint" />
+                        </Environment>
+                        <Environment>
+                          <option name="id" value="local-id" />
+                          <option name="name" value="Local" />
+                          <option name="url" value="http://localhost:8080/midpoint" />
+                        </Environment>
+                      </list>
+                    </option>
+                    <option name="selectedId" value="local-id" />
+                  </component>
+                </project>
+                """, StandardCharsets.UTF_8);
+
+        Result result = withUserConfig(dir, "dev.url = http://dev.example/midpoint\n", project,
+                () -> run("init", "--write-idea", project.toString()));
+
+        assertEquals(0, result.exit, result.err);
+        String pom = Files.readString(project.resolve("pom.xml"), StandardCharsets.UTF_8);
+        assertTrue(pom.contains("<midpoint.version>" + VersionSupport.compileTimeVersion() + "</midpoint.version>"),
+                pom);
+        assertTrue(pom.contains("my-connector"), "the rest of the pom is the user's: " + pom);
+        assertEquals("rw-rw-r--", java.nio.file.attribute.PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(project.resolve("pom.xml"))), "and so are its permissions");
+
+        String studio = Files.readString(project.resolve(".idea/midpoint.xml"), StandardCharsets.UTF_8);
+        assertTrue(studio.contains("value=\"keep-this-id\""), "the environment keeps its id: " + studio);
+        assertTrue(studio.contains("http://dev.example/midpoint"), studio);
+        assertFalse(studio.contains("old.example"), studio);
+        assertTrue(studio.contains("http://localhost:8080/midpoint"), "an environment of the user's own: " + studio);
+        assertTrue(studio.contains("<option name=\"selectedId\" value=\"local-id\"/>"), "the selection: " + studio);
+        assertEquals(1, countOf(studio, "<option name=\"name\" value=\"dev\"/>"), studio);
+
+        // Run once more: nothing left to change.
+        Result again = withUserConfig(dir, "dev.url = http://dev.example/midpoint\n", project,
+                () -> run("init", "--write-idea", project.toString()));
+        assertEquals(0, again.exit, again.err);
+        assertTrue(again.out.contains("already names midPoint"), again.out);
+        assertTrue(again.out.contains("already go where the profiles do"), again.out);
+    }
+
+    @Test
+    void writeIdeaWantsAFolder(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("a.txt"), "x", StandardCharsets.UTF_8);
+
+        Result result = run("init", "--write-idea", file.toString());
+
+        assertEquals(2, result.exit);
+        assertTrue(result.err.contains("is not one"), result.err);
+        assertFalse(Files.exists(dir.resolve("pom.xml")));
+    }
+
+    /**
+     * Run from inside {@code tree}, with {@code content} as the user's own config file and nothing else of the
+     * machine's: the home folder is under {@code dir}, so whatever the developer keeps in theirs stays out of
+     * the test. Both are read from the system properties, so setting those is enough; every path the tests
+     * pass is absolute.
+     */
+    private static Result withUserConfig(Path dir, String content, Path tree,
+            java.util.function.Supplier<Result> body) throws IOException {
+        Path home = Files.createDirectories(dir.resolve("home"));
+        Files.writeString(home.resolve(".midgie.properties"), content, StandardCharsets.UTF_8);
+        String originalHome = System.getProperty("user.home");
+        String originalDir = System.getProperty("user.dir");
+        System.setProperty("user.home", home.toString());
+        System.setProperty("user.dir", tree.toString());
+        try {
+            return body.get();
+        } finally {
+            System.setProperty("user.home", originalHome);
+            System.setProperty("user.dir", originalDir);
+        }
+    }
+
     private static Result run(String... args) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;

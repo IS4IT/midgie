@@ -143,6 +143,17 @@ public class InitCommand implements Callable<Integer> {
                     + "/etc/midgie; '-' writes to stdout. Refuses to overwrite an existing file.")
     File writeProperties;
 
+    @Option(names = "--write-idea", paramLabel = "DIR", arity = "0..1", fallbackValue = ".",
+            description = "Set DIR (or no value, meaning the working directory) up as an IntelliJ IDEA project for "
+                    + "the midPoint Studio plugin: a pom.xml that puts midPoint's schema on the project's classpath, "
+                    + "and a Studio environment for every profile the tree's .midgie.properties declares, going to "
+                    + "the server your config gives that profile. The tree is the working directory's, as for "
+                    + "every command: run it from inside the tree ('--write-idea ..' when the project folder is "
+                    + "the one above). "
+                    + "Safe to run again: an existing pom.xml has only its midpoint.version updated, and only "
+                    + "environments named like a profile are changed.")
+    File writeIdea;
+
     @Option(names = {"--yes", "-y"},
             description = "Answer the --write-cacert trust prompt with yes (required in non-interactive use).")
     boolean assumeYes;
@@ -173,9 +184,10 @@ public class InitCommand implements Callable<Integer> {
         // No step asked for. Printing help beats guessing at one: every step here writes something, to a
         // server or to the working copy. Exit 2, not 0 — a pipeline whose 'init --create-state' lost its
         // flag must fail rather than pass having done nothing.
-        if (!createState && writePolicy == null && writeCacert == null && writeProperties == null) {
+        if (!createState && writePolicy == null && writeCacert == null && writeProperties == null
+                && writeIdea == null) {
             System.err.println("midgie: init does nothing on its own — pick a step (--create-state, "
-                    + "--write-policy, --write-cacert, --write-properties).");
+                    + "--write-policy, --write-cacert, --write-properties, --write-idea).");
             spec.commandLine().usage(System.err);
             return EXIT_ERROR;
         }
@@ -241,6 +253,22 @@ public class InitCommand implements Callable<Integer> {
             System.err.println("midgie: " + brokenPolicy);
             return EXIT_ERROR;
         }
+        List<IdeaProject.Environment> environments = List.of();
+        List<String> ideaNotes = new ArrayList<>();
+        if (writeIdea != null) {
+            if (Io.isStdout(writeIdea) || !writeIdea.isDirectory()) {
+                System.err.println("midgie: --write-idea takes the folder to open in IntelliJ; " + writeIdea
+                        + " is not one.");
+                return EXIT_ERROR;
+            }
+            try {
+                environments = ideaEnvironments(ideaNotes);
+            } catch (Exception e) {
+                System.err.println("midgie: " + (e.getMessage() != null ? e.getMessage() : e.toString()));
+                LOG.trace("init --write-idea: reading the profiles failed", e);
+                return EXIT_ERROR;
+            }
+        }
 
         try {
             // Needs nothing but the command model, so it works offline — you write the file that holds the
@@ -257,6 +285,10 @@ public class InitCommand implements Callable<Integer> {
                                 + "keys one may set; the header says what was left out and where those belong."
                         : "Wrote " + label(writeProperties) + " — uncomment what this machine should not have "
                                 + "to repeat, then move it to ~/.midgie.properties or point $MIDGIE_CONF at it.");
+            }
+            // Offline too: the editor's set-up reads the config files and writes two files, nothing more.
+            if (writeIdea != null) {
+                writeIdea(environments, ideaNotes);
             }
             // Needs the host, but no account: you cannot authenticate to a server you do not trust yet.
             if (writeCacert != null) {
@@ -312,6 +344,86 @@ public class InitCommand implements Callable<Integer> {
             LOG.trace("init failed", e);
             return EXIT_ERROR;
         }
+    }
+
+    /**
+     * The Studio environments {@code --write-idea} writes: one for every profile the tree's own
+     * {@code .midgie.properties} declares, going to the server the config files give it. Profiles that only a
+     * user's file declares are left out, since that file may hold the profiles of every tree its owner works
+     * on. Why a profile gets none is added to {@code notes}.
+     *
+     * <p>The tree is the working directory's, found the way every command finds its config: the files were
+     * read, and checked, from there before this command was parsed, so another tree's profiles could not be
+     * resolved here anyway.
+     */
+    private List<IdeaProject.Environment> ideaEnvironments(List<String> notes) throws Exception {
+        File start = new File(System.getProperty("user.dir", "."));
+        ConfigDefaults.TreeFile treeFile = ConfigDefaults.locateTreeFile(start);
+        if (treeFile.file() == null) {
+            notes.add("No Studio environments: " + (treeFile.ignored() != null
+                    ? "not reading " + treeFile.ignored()
+                    : "no .midgie.properties applies to " + start.getAbsoluteFile() + "; run this inside the tree")
+                    + ". They are made from the profiles a tree declares.");
+            return List.of();
+        }
+        ConfigDefaults config = ConfigDefaults.load(treeFile.file());
+        config.validate(spec.root().commandLine());
+        List<String> names = config.profilesDeclaredIn(treeFile.file());
+        if (names.isEmpty()) {
+            notes.add("No Studio environments: " + treeFile.file() + " declares no profiles "
+                    + "('profiles = dev, prod').");
+            return List.of();
+        }
+        List<IdeaProject.Environment> environments = new ArrayList<>();
+        List<String> withoutServer = new ArrayList<>();
+        for (String name : names) {
+            config.select(name);
+            String url = config.fileValue("url", "deploy");
+            if (url == null) {
+                withoutServer.add(name);
+                continue;
+            }
+            // Studio wants midPoint's own address; midgie also takes it with the REST suffix.
+            url = url.replaceFirst("/+$", "").replaceFirst("/ws/rest$", "");
+            environments.add(new IdeaProject.Environment(name, url,
+                    "true".equalsIgnoreCase(config.fileValue("insecure", "deploy"))));
+        }
+        if (!withoutServer.isEmpty()) {
+            notes.add("No Studio environment for " + String.join(", ", withoutServer) + ": no config file gives "
+                    + (withoutServer.size() == 1 ? "that profile" : "those profiles") + " a server ("
+                    + withoutServer.get(0) + ".url in ~/.midgie.properties).");
+        }
+        return environments;
+    }
+
+    /** Write the pom and Studio's environments into {@code writeIdea}, saying what was done. */
+    private void writeIdea(List<IdeaProject.Environment> environments, List<String> notes) throws IOException {
+        String version = VersionSupport.compileTimeVersion();
+        if (version == null) {
+            throw new IOException("this build does not say which midPoint version it bundles, so the pom.xml "
+                    + "cannot name one.");
+        }
+        status(IdeaProject.writePom(writeIdea, version));
+        if (!environments.isEmpty()) {
+            for (String line : IdeaProject.writeEnvironments(writeIdea, environments)) {
+                status(line);
+            }
+            File state = new File(writeIdea, IdeaProject.STUDIO_STATE);
+            GitRevision git = GitRevision.of(writeIdea.getAbsoluteFile());
+            if (git.isRepository()) {
+                String relative = git.repoRelative(state.getAbsoluteFile());
+                if (relative != null && git.blobAtHead(relative) != null) {
+                    status("Note: " + state + " is committed, so .gitignore does not keep it out; "
+                            + "'git rm --cached " + state + "' does.");
+                }
+            }
+        }
+        for (String note : notes) {
+            status(note);
+        }
+        status("Open " + writeIdea.getAbsoluteFile().toPath().normalize() + " in IntelliJ IDEA: it loads the "
+                + "pom.xml as a Maven project, and Studio offers its MidPoint facet. If the project is open, let "
+                + "IntelliJ reload it.");
     }
 
     /**
