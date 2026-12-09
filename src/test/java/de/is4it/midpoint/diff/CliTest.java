@@ -251,6 +251,24 @@ class CliTest {
     }
 
     @Test
+    void aFolderGivenToALiveDiffNamesTheDryRunInstead(@TempDir Path dir) {
+        Result r = run("diff", dir.toString(), "--url", DEAD_HOST, "-u", "u", "--password", "p");
+
+        assertEquals(2, r.exit);
+        assertTrue(r.err.contains(dir + " is a folder"), r.err);
+        assertTrue(r.err.contains("midgie deploy " + dir + " --dry-run"), r.err);
+        assertFalse(r.err.contains("well-formed"), r.err);
+    }
+
+    @Test
+    void aFolderGivenToAnOfflineDiffIsRefused(@TempDir Path dir) {
+        Result r = run("diff", A, dir.toString());
+
+        assertEquals(2, r.exit);
+        assertTrue(r.err.contains(dir + " is a folder; an offline diff compares two files"), r.err);
+    }
+
+    @Test
     void liveDiffChecksItsInputBeforeTheServerToo() {
         Result r = run("diff", "/no/such/desired.xml", "--url", DEAD_HOST, "-u", "u", "--password", "p");
 

@@ -138,6 +138,11 @@ public class DiffCommand implements Callable<Integer> {
             return EXIT_ERROR;
         }
 
+        String folder = folderRefusal();
+        if (folder != null) {
+            System.err.println(folder);
+            return EXIT_ERROR;
+        }
         // A CURRENT file means offline; an explicit --url means live. A URL inherited only from
         // MIDPOINT_URL is a fallback that a CURRENT file overrides (so an env var doesn't break file diffs).
         if (currentFile == null) {
@@ -183,6 +188,26 @@ public class DiffCommand implements Callable<Integer> {
                     + " no effect on an offline diff, which compares the two files as they are."));
         }
         return diffOffline(strategy);
+    }
+
+    /**
+     * The refusal for a folder given as DESIRED or CURRENT, or {@code null}. A folder opens for reading on
+     * macOS, so without this it reached the XML parser and came back as "not well-formed XML (line 1,
+     * column 1 …)", which names the wrong problem. A live diff of a folder is what {@code deploy --dry-run}
+     * does, so the refusal names it.
+     */
+    private String folderRefusal() {
+        for (File file : new File[] {desiredFile, currentFile}) {
+            if (file == null || Io.isStdin(file) || !file.isDirectory()) {
+                continue;
+            }
+            if (currentFile == null) {
+                return "midgie: " + file + " is a folder, and diff compares one object. For a folder, 'midgie "
+                        + "deploy " + file + " --dry-run' shows what a deploy would change.";
+            }
+            return "midgie: " + file + " is a folder; an offline diff compares two files.";
+        }
+        return null;
     }
 
     /**

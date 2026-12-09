@@ -5,6 +5,12 @@ All notable changes to midgie are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`diff` on a folder says so.** It took the folder for a file and failed with "not well-formed XML (line 1, column 1 …)"; it now says that diff compares one object, and for a live diff names `deploy <folder> --dry-run`, which does the same for a folder.
+
 ## [0.22.0] - 2026-12-09
 
 ### Added
