@@ -85,6 +85,7 @@ bin/midgie rollback --url https://mp.example/midpoint --user administrator --dry
 | [The policy file](docs/policy.md) | per-object and per-item settings, `apply=on-create`, the built-in rules |
 | [Diff strategy](docs/strategy.md) | equivalence and multi-value handling, and the guard rails |
 | [Configuration](docs/configuration.md) | `midgie.properties`, the tree-local file, environment variables |
+| [Using midgie with midPoint Studio](docs/studio.md) | setting a project up with `init --write-idea`, the day-to-day loop, the IntelliJ tools, and which of Studio's actions to leave alone in a tree |
 | [Staging across environments](docs/staging.md) | one tree for dev, test and prod: midPoint constants, secrets, rendered trees |
 | [Reference](docs/reference.md) | exit codes, every flag, connecting through a proxy |
 | [Safety guards](docs/safety.md) | what midgie leaves out or refuses, and why |

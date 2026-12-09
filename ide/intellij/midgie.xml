@@ -1,0 +1,61 @@
+<toolSet name="midgie">
+  <tool name="Diff with server" description="Live diff of the selected file against the server: what a deploy would change" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="diff &quot;$FilePath$&quot; --profile $Prompt:Diff against profile:dev$ --format summary" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+  </tool>
+  <tool name="Deploy: dry run" description="Show what deploying the selected file or folder would change, without writing" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="deploy &quot;$FilePath$&quot; --profile $Prompt:Dry run against profile:dev$ --dry-run" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+    <filter>
+      <option name="NAME" value="midgie plan line" />
+      <option name="DESCRIPTION" value="Links the file named in a deploy plan line" />
+      <option name="REGEXP" value="$FILE_PATH$\s\s" />
+    </filter>
+  </tool>
+  <tool name="Deploy" description="Deploy the selected file or folder. Writes to the server: the profile dialog is the confirmation" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="deploy &quot;$FilePath$&quot; --profile $Prompt:DEPLOY to profile (Cancel to stop):dev$ --yes" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+    <filter>
+      <option name="NAME" value="midgie plan line" />
+      <option name="DESCRIPTION" value="Links the file named in a deploy plan line" />
+      <option name="REGEXP" value="$FILE_PATH$\s\s" />
+    </filter>
+  </tool>
+  <tool name="Pull" description="Update the selected file or folder to what the server holds, for the items the files declare" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="true">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="pull &quot;$FilePath$&quot; --profile $Prompt:Pull from profile:dev$" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+  </tool>
+  <tool name="Pull with import" description="Pull, then bring in what the files do not declare yet (whole objects only when run on the tree's root)" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="true">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="pull &quot;$FilePath$&quot; --profile $Prompt:Pull and import from profile:dev$ --import" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+  </tool>
+  <tool name="Rollback: dry run" description="Show what rolling back the last deploy of the selected file or folder would restore" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="rollback &quot;$FilePath$&quot; --profile $Prompt:Rollback dry run against profile:dev$ --dry-run" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+  </tool>
+  <tool name="Rollback" description="Undo the last deploy of the selected file or folder. Writes to the server: the profile dialog is the confirmation" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="true" disabled="false" useConsole="true" showConsoleOnStdOut="true" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="midgie" />
+      <option name="PARAMETERS" value="rollback &quot;$FilePath$&quot; --profile $Prompt:ROLL BACK last deploy on profile (Cancel to stop):dev$ --yes" />
+      <option name="WORKING_DIRECTORY" value="$FileDir$" />
+    </exec>
+  </tool>
+</toolSet>

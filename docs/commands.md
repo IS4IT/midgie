@@ -1,6 +1,6 @@
 # Commands
 
-`midgie` has five subcommands. **`diff`** shows the change for a **single object** and never writes; **`deploy`** reconciles any number of **files and folders** — one file is a tree of one; **`pull`** goes the other way and brings the tree in line with the server; **`rollback`** puts back what the last `deploy` changed; **`init`** holds the one-off set-up steps — `--create-state` enables removal detection for a server, `--write-cacert` turns a server's CA into a trust file, `--write-properties` writes a config template, `--write-policy` seeds a policy file for a tree (see [`init`](#init--one-off-set-up)). `diff` and `deploy` read desired-state XML and run the same local diff engine — the current state comes from a local file (offline) or a running server (`--url`); `rollback` replays a saved plan and reads nothing from the tree.
+`midgie` has five subcommands. **`diff`** shows the change for a **single object** and never writes; **`deploy`** reconciles any number of **files and folders** — one file is a tree of one; **`pull`** goes the other way and brings the tree in line with the server; **`rollback`** puts back what the last `deploy` changed; **`init`** holds the one-off set-up steps — `--create-state` enables removal detection for a server, `--write-cacert` turns a server's CA into a trust file, `--write-properties` writes a config template, `--write-policy` seeds a policy file for a tree, `--write-idea` sets a project up for IntelliJ and midPoint Studio (see [`init`](#init--one-off-set-up)). `diff` and `deploy` read desired-state XML and run the same local diff engine — the current state comes from a local file (offline) or a running server (`--url`); `rollback` replays a saved plan and reads nothing from the tree.
 
 > Each object is compared with **itself**, not another object: its *desired* state (how you want it) against its *current* state (how it is now), and the delta transforms current → desired. If both sides carry an OID and the OIDs differ, the run is refused.
 
@@ -167,3 +167,11 @@ For the tree-local template it writes when the file is named `.midgie.properties
 ### `init --write-policy`
 
 Seeds a starter policy file for a tree: see [Seeding one with `init --write-policy`](policy.md#seeding-one-with-init---write-policy).
+
+### `init --write-idea`
+
+`init --write-idea DIR` sets `DIR` (by default the working directory) up as an IntelliJ IDEA project for the midPoint Studio plugin: a `pom.xml` that puts midPoint's schema on the project's classpath, and a Studio environment for every profile the tree's `.midgie.properties` declares, going to the server your config gives that profile. The tree is the working directory's, so run it from inside the tree. It needs no server, and is safe to run again: an existing pom has only its `midpoint.version` changed, and only environments named like a profile are touched. [Using midgie with midPoint Studio](studio.md#setting-up-a-project) covers the rest.
+
+```bash
+cd objects && midgie init --write-idea ..
+```
