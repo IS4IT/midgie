@@ -113,9 +113,30 @@ With `--profile prod`, every `prod.<key>` applies over the plain `<key>`, whiche
 - **Any key can be prefixed**, including one qualified with a command (`prod.midgie.deploy.retry = true`). What no file may set — `yes`, `overwrite`, `revert-server-changes`, `purge` — a profile may not set either, and a profile's keys in the tree's file are held to that file's allowlist. So the tree says what a profile works on, and your own file or the pipeline's says where it goes.
 - **`sources`** lists the files and folders the profile works on, comma-separated, each read from the folder of the file that lists it. With it, `deploy` and `pull` need no paths. Paths given anyway narrow the run and must lie inside the profile's (`midgie deploy --profile prod common/roles/`); a path outside them is refused. There are no wildcards: a folder is taken with everything under it. A live `diff` takes a profile's settings too, and still compares the one file it is given.
 - **A profile's server outranks the environment.** `prod.url` wins over `MIDPOINT_URL`, with a note when the two differ: the profile was asked for by name, and pairing its folders with its server is what it is for. A plain `url` still gives way to the variable.
-- **Names must be declared** in `profiles`, in any of the files, so that a mistyped prefix is an error rather than a setting that does nothing. A name is letters, digits, `-` and `_`, and not the name of an option.
+- **Names must be declared** in `profiles`, so that a mistyped prefix is an error rather than a setting that does nothing. Every file's declaration counts: the tree's `profiles = dev, prod` and your own file's `profiles = crm` make three. A name is letters, digits, `-` and `_`, with a `.` between [levels](#tenants-nested-names), and no part of it may be an option's name.
+- **A profile works on its own tree's config.** Run from inside another checkout, `--profile crm` reads the `.midgie.properties` of the tree its `sources` lie in, not the one of the folder you are in, and says so.
+- **`sources` in your own file** are read from your home folder when relative, and `~` is not expanded: write them out in full.
 
-Profiles also tell midgie which folders are **alternatives to each other**. A folder that only some profiles list — `stages/dev` above — belongs to those profiles' runs, so in a `prod` run its files are not a part of the object that was left out. That matters for [`--scope full`](strategy.md#full-scope-needs-the-whole-object) and for [`pull --import`](pull.md#pulling-part-of-a-tree-and-stages); it holds for a run given the same folders by hand, too.
+Profiles also tell midgie which folders are **alternatives to each other**. A folder that only some profiles list — `stages/dev` above — belongs to those profiles' runs, so in a `prod` run its files are not a part of the object that was left out. That matters for [`--scope full`](strategy.md#full-scope-needs-the-whole-object) and for [`pull --import`](pull.md#pulling-part-of-a-tree-and-stages); it holds for a run given the same folders by hand, too. Only profiles of the same tree — the same git checkout — or under the same [first level](#tenants-nested-names) are compared, so one file may hold the profiles of any number of unrelated trees.
+
+### Tenants: nested names
+
+Where one file serves several trees, each with its stages, give the profiles two-part names. Every level of a name is a profile of its own as far as keys go, and `--profile crm.prod` applies them in order, the most specific winning: the plain keys, then `crm.*`, then `crm.prod.*`.
+
+```properties
+# ~/.midgie.properties
+profiles       = crm.dev, crm.prod, hr.dev, hr.test, hr.prod
+crm.user       = deployer
+crm.cacert     = /etc/ssl/crm-ca.pem
+crm.sources    = /Users/me/git/crm/config
+crm.dev.url    = https://crm-dev.example/midpoint
+crm.prod.url   = https://crm-prod.example/midpoint
+crm.prod.scope = full
+hr.user        = hr-deployer
+hr.dev.url     = https://hr-dev.example/midpoint
+```
+
+Declaring `crm.prod` declares the level `crm` with it. `sources` comes from the most specific level that lists any — `crm.sources` for every `crm.*` profile that does not list its own — and is not added up across levels. `--profile crm` selects a level on its own, which is rarely what you want, since the server is usually set one level down. There is no other way for one profile to take settings from another.
 
 ## Environment variables
 

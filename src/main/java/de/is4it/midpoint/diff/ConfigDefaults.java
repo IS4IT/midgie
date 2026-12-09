@@ -139,7 +139,9 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
     /** The key, valid under a profile's prefix only, that lists the files and folders the profile works on. */
     static final String SOURCES_KEY = "sources";
 
-    private static final java.util.regex.Pattern PROFILE_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]*");
+    /** One segment of a profile name; {@code crm.prod} is two. */
+    private static final java.util.regex.Pattern PROFILE_SEGMENT =
+            java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]*");
 
     /**
      * Keys that named a flag which has since become the default. The option still parses on the command
@@ -215,33 +217,44 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
     private CommandLine.PropertiesDefaultProvider delegate;
     private final UnaryOperator<String> env;
     private final File treeFile;
+    /** The declared profile names, in the order the files declare them. */
     private final List<String> profiles;
+    /** Every declared name and every shorter prefix of one: {@code crm.prod} makes {@code crm} a level too. */
+    private final Set<String> levels;
+    /** Which file declared each name, for a message about it. */
+    private final Map<String, File> declaredIn;
     private String profile;
     /** The plain keys the selected profile sets, which then outrank the environment too. */
     private Set<String> fromProfile = Set.of();
     private final Set<String> environmentNoted = new java.util.HashSet<>();
 
     private ConfigDefaults(List<File> sources, Properties properties, Map<String, File> origin,
-            UnaryOperator<String> env, File treeFile) {
+            Map<String, File> declaredIn, UnaryOperator<String> env, File treeFile) {
         this.sources = sources;
         this.raw = properties;
         this.rawOrigin = origin;
         this.env = env;
         this.treeFile = treeFile;
-        this.profiles = declared(properties.getProperty(PROFILES_KEY));
+        this.declaredIn = declaredIn;
+        this.profiles = List.copyOf(declaredIn.keySet());
+        Set<String> all = new LinkedHashSet<>();
+        for (String name : profiles) {
+            all.addAll(chainOf(name));
+        }
+        this.levels = all;
         select(null);
     }
 
-    private static List<String> declared(String value) {
-        List<String> names = new ArrayList<>();
-        if (value != null) {
-            for (String name : value.split(",")) {
-                if (!name.isBlank() && !names.contains(name.strip())) {
-                    names.add(name.strip());
-                }
-            }
+    /** {@code name} and the levels above it, the most general first: {@code crm}, {@code crm.prod}. */
+    private static List<String> chainOf(String name) {
+        List<String> chain = new ArrayList<>();
+        int dot = name.indexOf('.');
+        while (dot > 0) {
+            chain.add(name.substring(0, dot));
+            dot = name.indexOf('.', dot + 1);
         }
-        return names;
+        chain.add(name);
+        return chain;
     }
 
     /** The profile names the files declare, in the order written. */
@@ -249,21 +262,30 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
         return profiles;
     }
 
-    /** The profile {@code key} belongs to by its prefix, or {@code null} for a plain key. */
+    /**
+     * The profile or level {@code key} belongs to by its prefix — the longest one, so {@code crm.prod.url} is
+     * {@code crm.prod}'s and {@code crm.user} is {@code crm}'s — or {@code null} for a plain key.
+     */
     private String profileOf(String key) {
-        int dot = key.indexOf('.');
-        return (dot > 0 && profiles.contains(key.substring(0, dot))) ? key.substring(0, dot) : null;
+        String owner = null;
+        for (int dot = key.indexOf('.'); dot > 0; dot = key.indexOf('.', dot + 1)) {
+            if (levels.contains(key.substring(0, dot))) {
+                owner = key.substring(0, dot);
+            }
+        }
+        return owner;
     }
 
     /**
      * Put {@code name}'s keys in effect over the plain ones — {@code prod.url} over {@code url} — or none with
-     * {@code null}. A profile's key wins whichever file it comes from: the profile was asked for on the command
-     * line, and a plain key is the default for every run.
+     * {@code null}. For a nested name every level applies, the most general first: {@code crm.*}, then
+     * {@code crm.prod.*}. A profile's key wins whichever file it comes from: the profile was asked for on the
+     * command line, and a plain key is the default for every run.
      *
      * @throws IllegalArgumentException when no file declares the profile
      */
     void select(String name) {
-        if (name != null && !profiles.contains(name)) {
+        if (name != null && !levels.contains(name)) {
             throw new IllegalArgumentException(unknownProfile(name, profiles, sources));
         }
         Properties effective = new Properties();
@@ -275,10 +297,10 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
                 effectiveOrigin.put(key, rawOrigin.get(key));
             }
         }
-        if (name != null) {
-            String prefix = name + ".";
+        for (String level : (name != null) ? chainOf(name) : List.<String>of()) {
+            String prefix = level + ".";
             for (String key : raw.stringPropertyNames()) {
-                if (key.startsWith(prefix) && !key.equals(prefix + SOURCES_KEY)) {
+                if (level.equals(profileOf(key)) && !key.equals(prefix + SOURCES_KEY)) {
                     String plain = key.substring(prefix.length());
                     effective.setProperty(plain, raw.getProperty(key));
                     effectiveOrigin.put(plain, rawOrigin.get(key));
@@ -350,30 +372,71 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
                 byProfile.put(name, listed);
             }
         }
+        // Profiles are alternatives to each other only within one tree, or one tenant: comparing the profiles of
+        // unrelated trees would make every folder of each a "variant", and a run in one tree would stop counting
+        // its own files outside the run.
+        Map<String, List<List<File>>> groups = new LinkedHashMap<>();
+        for (Map.Entry<String, List<File>> entry : byProfile.entrySet()) {
+            groups.computeIfAbsent(groupOf(entry.getKey(), entry.getValue()), group -> new ArrayList<>())
+                    .add(entry.getValue());
+        }
         List<File> variants = new ArrayList<>();
-        for (List<File> listed : byProfile.values()) {
-            for (File source : listed) {
-                boolean everywhere = true;
-                for (List<File> other : byProfile.values()) {
-                    everywhere &= other.contains(source);
-                }
-                if (!everywhere && !variants.contains(source)) {
-                    variants.add(source);
+        for (List<List<File>> group : groups.values()) {
+            for (List<File> listed : group) {
+                for (File source : listed) {
+                    boolean everywhere = true;
+                    for (List<File> other : group) {
+                        everywhere &= other.contains(source);
+                    }
+                    if (!everywhere && !variants.contains(source)) {
+                        variants.add(source);
+                    }
                 }
             }
         }
-        return new Layout(profile, (profile != null) ? byProfile.getOrDefault(profile, List.of()) : List.of(),
-                variants);
+        return new Layout(profile, (profile != null) ? sourcesOf(profile) : List.of(), variants);
     }
 
-    /** A profile's {@code sources}, each read from the folder of the file that lists it. */
+    /**
+     * Which profiles {@code name} is an alternative to: those under the same first level ({@code crm.*}), or
+     * else those whose sources lie in the same tree — the git work tree of its first source, else the folder of
+     * the tree-local file that applies there, else that source itself.
+     */
+    private static String groupOf(String name, List<File> listed) {
+        int dot = name.indexOf('.');
+        if (dot > 0) {
+            return "level:" + name.substring(0, dot);
+        }
+        File first = listed.get(0);
+        File folder = first.isDirectory() ? first : first.getParentFile();
+        if (folder == null) {
+            return "path:" + first;
+        }
+        GitRevision git = GitRevision.of(folder);
+        File top = git.isRepository() ? git.topLevel() : null;
+        if (top != null) {
+            return "tree:" + canonical(top);
+        }
+        File tree = locateTreeFile(folder).file();
+        return (tree != null) ? "tree:" + canonical(tree.getAbsoluteFile().getParentFile()) : "path:" + first;
+    }
+
+    /**
+     * A profile's {@code sources}, each read from the folder of the file that lists it: the most specific level
+     * that lists any, so {@code crm.sources} serves every {@code crm.*} profile that does not list its own.
+     */
     private List<File> sourcesOf(String name) {
-        String key = name + "." + SOURCES_KEY;
-        String value = raw.getProperty(key);
+        String key = null;
+        for (String level : chainOf(name)) {
+            if (raw.getProperty(level + "." + SOURCES_KEY) != null) {
+                key = level + "." + SOURCES_KEY;
+            }
+        }
         List<File> files = new ArrayList<>();
-        if (value == null) {
+        if (key == null) {
             return files;
         }
+        String value = raw.getProperty(key);
         File base = rawOrigin.get(key).getAbsoluteFile().getParentFile();
         for (String entry : value.split(",")) {
             if (!entry.isBlank()) {
@@ -408,6 +471,46 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
         return load(System::getenv);
     }
 
+    /** As {@link #load()}, with {@code treeFile} as the tree-local file instead of the working directory's. */
+    static ConfigDefaults load(File treeFile) throws IOException {
+        return load(System::getenv, new File(System.getProperty(SITE_PROPERTY, SYSTEM_FILE)),
+                new File(System.getProperty("user.home", ""), USER_FILE), treeFile);
+    }
+
+    /**
+     * The tree-local file of the tree the selected profile works on — found from its first source, as it would
+     * be from a working directory there — when that is not the file these settings were read with. {@code null}
+     * when it is the same, or no profile with sources is selected. A profile run from inside another checkout
+     * would otherwise take that checkout's policy, plan folder and scope.
+     */
+    TreeFile profileTreeFile() {
+        List<File> listed = layout().sources();
+        if (profile == null || listed.isEmpty()) {
+            return null;
+        }
+        File first = listed.get(0);
+        File folder = first.isDirectory() ? first : first.getParentFile();
+        TreeFile own = (folder != null) ? locateTreeFile(folder) : TreeFile.NONE;
+        boolean same = (own.file() == null) ? treeFile == null
+                : treeFile != null && sameFile(own.file(), treeFile);
+        return same ? null : own;
+    }
+
+    /** The tree-local file these settings were read with, or {@code null}. */
+    File treeFile() {
+        return treeFile;
+    }
+
+    /** The profile in effect, or {@code null}. */
+    String selected() {
+        return profile;
+    }
+
+    /** Whether {@code name} is a declared profile or a level above one. */
+    boolean knows(String name) {
+        return levels.contains(name);
+    }
+
     static ConfigDefaults load(UnaryOperator<String> env) throws IOException {
         return load(env, new File(System.getProperty(SITE_PROPERTY, SYSTEM_FILE)),
                 new File(System.getProperty("user.home", ""), USER_FILE),
@@ -426,7 +529,7 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
      * @param ignored the reason a file that was found is not read, or {@code null}
      */
     record TreeFile(File file, String ignored) {
-        private static final TreeFile NONE = new TreeFile(null, null);
+        static final TreeFile NONE = new TreeFile(null, null);
     }
 
     /**
@@ -544,8 +647,18 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
 
         Properties merged = new Properties();
         Map<String, File> origin = new LinkedHashMap<>();
+        // The one key that adds up rather than being overridden: every file may declare profiles of its own.
+        Map<String, File> declared = new LinkedHashMap<>();
         for (File file : layers) {
             Properties layer = read(file);
+            String names = layer.getProperty(PROFILES_KEY);
+            if (names != null) {
+                for (String name : names.split(",")) {
+                    if (!name.isBlank()) {
+                        declared.putIfAbsent(name.strip(), file);
+                    }
+                }
+            }
             LOG.debug("config: {} setting(s) from {}", layer.size(), file);
             for (String key : new TreeSet<>(layer.stringPropertyNames())) {
                 File previous = origin.get(key);
@@ -560,7 +673,7 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
         for (Map.Entry<String, File> entry : new TreeMap<>(origin).entrySet()) {
             LOG.trace("config: {} <- {}", entry.getKey(), entry.getValue());
         }
-        return new ConfigDefaults(List.copyOf(layers), merged, origin, env, treeFile);
+        return new ConfigDefaults(List.copyOf(layers), merged, origin, declared, env, treeFile);
     }
 
     /** Add a readable file, skipping one already in the list — an explicit path may name the user's file. */
@@ -634,9 +747,13 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
         Set<String> known = knownKeys(root);
         Map<String, File> origin = rawOrigin;
         for (String name : profiles) {
-            if (!PROFILE_NAME.matcher(name).matches() || "midgie".equals(name) || known.contains(name)) {
-                throw new IOException(origin.get(PROFILES_KEY) + " declares the profile '" + name + "', which cannot "
-                        + "be a profile name: use letters, digits, '-' and '_', and not the name of an option.");
+            for (String segment : name.split("\\.", -1)) {
+                if (!PROFILE_SEGMENT.matcher(segment).matches() || "midgie".equals(segment)
+                        || known.contains(segment)) {
+                    throw new IOException(declaredIn.get(name) + " declares the profile '" + name + "', which cannot "
+                            + "be a profile name: use letters, digits, '-' and '_', a '.' between levels (crm.prod), "
+                            + "and no option's name.");
+                }
             }
         }
         for (String fullKey : new TreeSet<>(raw.stringPropertyNames())) {
@@ -666,11 +783,17 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
                         + " = true' to turn that behaviour off.");
             }
             if (!known.contains(key)) {
-                int dot = fullKey.indexOf('.');
-                String hint = (owner == null && dot > 0 && !fullKey.startsWith("midgie.")
-                        && known.contains(fullKey.substring(dot + 1)))
-                        ? " If '" + fullKey.substring(0, dot) + "' is meant as a profile, declare it: '" + PROFILES_KEY
-                                + " = " + fullKey.substring(0, dot) + "'."
+                // The longest tail that is an option: what comes before it was meant as a profile.
+                String meant = null;
+                for (int dot = fullKey.indexOf('.'); dot > 0; dot = fullKey.indexOf('.', dot + 1)) {
+                    if (known.contains(fullKey.substring(dot + 1)) && !fullKey.startsWith("midgie.")) {
+                        meant = fullKey.substring(0, dot);
+                        break;
+                    }
+                }
+                String hint = (meant != null && !levels.contains(meant))
+                        ? " If '" + meant + "' is meant as a profile, declare it: '" + PROFILES_KEY + " = " + meant
+                                + "'."
                         : "";
                 throw new IOException(origin.get(fullKey) + " sets '" + fullKey + "', which is not a midgie option. "
                         + "Keys are option names without the dashes (url, cacert, scope), optionally qualified with "

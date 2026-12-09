@@ -6,6 +6,7 @@
 package de.is4it.midpoint.diff;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -365,6 +366,120 @@ class ConfigDefaultsTest {
         IOException refused = assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()));
         assertTrue(refused.getMessage().contains("prod.url") && refused.getMessage().contains("tree-local"),
                 refused.getMessage());
+    }
+
+    @Test
+    void aNestedProfileTakesEveryLevelAboveIt(@TempDir Path dir) throws Exception {
+        Path user = write(dir, "user.properties", "profiles = crm.dev, crm.prod, hr.dev",
+                "user = someone", "crm.user = deployer", "crm.prod.url = https://crm-prod.example/midpoint",
+                "crm.dev.url = https://crm-dev.example/midpoint", "crm.sources = /trees/crm/common, /trees/crm/dev",
+                "crm.prod.sources = /trees/crm/common, /trees/crm/prod", "hr.dev.url = https://hr-dev.example/midpoint");
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                user.toFile());
+        defaults.validate(Main.commandLine());
+
+        defaults.select("crm.prod");
+        assertEquals("https://crm-prod.example/midpoint", value(defaults, "deploy", "--url"));
+        assertEquals("deployer", value(defaults, "deploy", "--user"), "the tenant level applies under its stages");
+        assertEquals(List.of(new File("/trees/crm/common").getCanonicalFile(),
+                new File("/trees/crm/prod").getCanonicalFile()), defaults.layout().sources(),
+                "the most specific level that lists sources wins; they are not added up");
+
+        defaults.select("crm.dev");
+        assertEquals(List.of(new File("/trees/crm/common").getCanonicalFile(),
+                new File("/trees/crm/dev").getCanonicalFile()), defaults.layout().sources(), "the tenant's, shared");
+
+        defaults.select("hr.dev");
+        assertEquals("someone", value(defaults, "deploy", "--user"), "another tenant's level does not apply");
+        assertEquals("https://hr-dev.example/midpoint", value(defaults, "deploy", "--url"));
+
+        defaults.select("crm");
+        assertEquals("deployer", value(defaults, "deploy", "--user"), "a level can be selected itself");
+        assertNull(value(defaults, "deploy", "--url"));
+    }
+
+    @Test
+    void aNestedNameIsCheckedLevelByLevel(@TempDir Path dir) throws Exception {
+        for (String[] lines : List.of(new String[] {"profiles = crm.prod", "crm.prod.yes = true"},
+                new String[] {"profiles = crm.url"}, new String[] {"profiles = crm..prod"},
+                new String[] {"profiles = crm.dev, crm.prod", "crm.test.url = https://x.example/midpoint"})) {
+            Path user = write(dir, "user.properties", lines);
+            ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                    user.toFile());
+            IOException refused = assertThrows(IOException.class, () -> defaults.validate(Main.commandLine()),
+                    String.join("; ", lines));
+            if (lines[lines.length - 1].startsWith("crm.test")) {
+                assertTrue(refused.getMessage().contains("profiles = crm.test"), refused.getMessage());
+            }
+        }
+    }
+
+    @Test
+    void everyFilesProfilesAddUp(@TempDir Path dir) throws Exception {
+        // The tree declares its stages, the user file the trees it works with; neither hides the other.
+        Path tree = write(dir, ".midgie.properties", "profiles = dev, prod", "dev.sources = common, stages/dev",
+                "prod.sources = common, stages/prod");
+        Path user = write(dir, "user.properties", "profiles = crm", "crm.url = https://crm.example/midpoint");
+
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                user.toFile(), tree.toFile());
+        defaults.validate(Main.commandLine());
+
+        assertEquals(List.of("dev", "prod", "crm"), defaults.profiles());
+        defaults.select("prod");
+        assertEquals(2, defaults.layout().sources().size());
+    }
+
+    @Test
+    void profilesOfUnrelatedTreesAreNoAlternativesToEachOther(@TempDir Path dir) throws Exception {
+        Path crm = gitRepo(dir.resolve("crm"));
+        Path hr = gitRepo(dir.resolve("hr"));
+        Files.createDirectories(crm.resolve("config"));
+        Files.createDirectories(hr.resolve("config"));
+        Files.createDirectories(hr.resolve("stages/dev"));
+        Files.createDirectories(hr.resolve("stages/prod"));
+        Path user = write(dir, "user.properties", "profiles = crm, hr-dev, hr-prod",
+                "crm.sources = " + crm.resolve("config"),
+                "hr-dev.sources = " + hr.resolve("config") + ", " + hr.resolve("stages/dev"),
+                "hr-prod.sources = " + hr.resolve("config") + ", " + hr.resolve("stages/prod"));
+
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                user.toFile());
+        defaults.validate(Main.commandLine());
+
+        assertEquals(List.of(hr.resolve("stages/dev").toFile().getCanonicalFile(),
+                hr.resolve("stages/prod").toFile().getCanonicalFile()), defaults.layout().variants(),
+                "the stage folders within HR are alternatives; CRM's folder and HR's shared one are not");
+    }
+
+    @Test
+    void aProfileWorkingOnAnotherTreeBringsThatTreesConfig(@TempDir Path dir) throws Exception {
+        Path crm = gitRepo(dir.resolve("crm"));
+        Path hr = gitRepo(dir.resolve("hr"));
+        Files.createDirectories(crm.resolve("config"));
+        Path crmTree = write(crm, ".midgie.properties", "policy = crm.policy");
+        Path hrTree = write(hr, ".midgie.properties", "policy = hr.policy");
+        Path user = write(dir, "user.properties", "profiles = crm", "crm.sources = " + crm.resolve("config"));
+
+        // As if run from inside the HR checkout.
+        ConfigDefaults defaults = ConfigDefaults.load(name -> null, dir.resolve("absent-site").toFile(),
+                user.toFile(), hrTree.toFile());
+        defaults.validate(Main.commandLine());
+        defaults.select("crm");
+
+        assertEquals(crmTree.toFile().getCanonicalFile(), defaults.profileTreeFile().file().getCanonicalFile());
+        defaults.select(null);
+        assertNull(defaults.profileTreeFile(), "without a profile the working directory's file is the one");
+    }
+
+    /** A folder made a git work tree, so that it is a tree of its own. */
+    private static Path gitRepo(Path folder) throws Exception {
+        Files.createDirectories(folder);
+        Process git = new ProcessBuilder("git", "init", "-q", ".").directory(folder.toFile())
+                .redirectErrorStream(true).start();
+        git.getInputStream().readAllBytes();
+        org.junit.jupiter.api.Assumptions.assumeTrue(git.waitFor() == 0, "git not available");
+        return folder;
     }
 
     @Test

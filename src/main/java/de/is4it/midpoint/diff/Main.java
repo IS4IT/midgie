@@ -129,6 +129,7 @@ public class Main implements java.util.concurrent.Callable<Integer> {
             if (defaults != null) {
                 defaults.validate(commandLine);
                 defaults.select(profile);
+                defaults = withTreeOfProfile(defaults, commandLine);
                 commandLine.setDefaultValueProvider(defaults);
                 LOG.debug("defaults from {}", defaults.sources());
                 for (String warning : defaults.readablePasswords()) {
@@ -154,6 +155,33 @@ public class Main implements java.util.concurrent.Callable<Integer> {
                 return EXIT_ERROR;
             });
         }
+    }
+
+    /**
+     * {@code defaults} read again with the tree-local file of the tree the selected profile works on, when the
+     * working directory's is another tree's — or none, when that tree has none. Said in one line, since a
+     * config file being passed over is the kind of thing nobody expects.
+     */
+    private static ConfigDefaults withTreeOfProfile(ConfigDefaults defaults, CommandLine commandLine)
+            throws Exception {
+        ConfigDefaults.TreeFile own = defaults.profileTreeFile();
+        if (own == null) {
+            return defaults;
+        }
+        ConfigDefaults reloaded = ConfigDefaults.load(own.file());
+        if (reloaded == null || !reloaded.knows(defaults.selected())) {
+            // Declared only in the file being passed over: stay with what was read.
+            return defaults;
+        }
+        reloaded.validate(commandLine);
+        reloaded.select(defaults.selected());
+        String passedOver = (defaults.treeFile() != null) ? ", not " + defaults.treeFile() : "";
+        System.err.println(NoteStyle.of("midgie: note: profile " + defaults.selected() + " works on another tree "
+                + "than the one here, so "
+                + ((own.file() != null) ? "its config " + own.file() + " applies" + passedOver
+                        : "no tree-local config applies" + passedOver.replace(", not ", "; not reading "))
+                + "."));
+        return reloaded;
     }
 
     /** Whether help or version was asked for at any level of the parsed command line. */

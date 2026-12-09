@@ -150,6 +150,29 @@ class DeployScopeTest {
     }
 
     @Test
+    void profilesOfAnotherTreeDoNotMakeThisTreesFilesOptional(@TempDir Path tree, @TempDir Path other)
+            throws Exception {
+        // One config file holds the profiles of two unrelated trees. This tree's extra/ is listed by its own
+        // profile only, and the other tree's profile does not list it: that must not make it a folder a run
+        // may leave out.
+        gitInit(tree);
+        gitInit(other);
+        write(tree, "roles/a.xml", role("<subtype>from-a</subtype>"));
+        write(tree, "extra/b.xml", role("<description>from-b</description>"));
+        Files.createDirectories(other.resolve("config"));
+        Path file = tree.resolveSibling(tree.getFileName() + ".properties");
+        Files.writeString(file, "profiles = crm, hr\n"
+                + "crm.sources = " + tree.resolve("roles") + ", " + tree.resolve("extra") + "\n"
+                + "hr.sources = " + other.resolve("config") + "\n", StandardCharsets.UTF_8);
+        System.setProperty(ConfigDefaults.PATH_PROPERTY, file.toString());
+
+        assertEquals(0, deploy(List.of(tree.resolve("roles")), "--scope", "full"), stderr);
+
+        assertTrue(patched.isEmpty(), "extra/b.xml is still a missing part of the role: " + patched);
+        assertTrue(stderr.contains("extra/b.xml"), stderr);
+    }
+
+    @Test
     void withoutProfilesAnotherStagesFileHoldsBackFullScope(@TempDir Path tree) throws Exception {
         gitInit(tree);
         write(tree, "common/a.xml", role("<subtype>from-a</subtype>"));
