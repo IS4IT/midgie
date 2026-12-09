@@ -74,6 +74,18 @@ class DeployPlanDirTest {
     }
 
     @Test
+    void theRollbackHintNamesTheDeploymentItWasFor() {
+        // A deployment is the path it was given; the hint without it found the working directory's plan.
+        assertEquals("midgie rollback 'objects/more roles/spaced name.xml' --url <url>",
+                DeployCommand.rollbackCommand(new File("objects/more roles/spaced name.xml"), null, null));
+        assertEquals("midgie rollback config --app crm --url <url>",
+                DeployCommand.rollbackCommand(new File("config"), "crm", null));
+        assertEquals("midgie rollback --url <url> --rollback-plan /tmp/net",
+                DeployCommand.rollbackCommand(new File("config"), null, new File("/tmp/net")));
+        assertEquals("'it'\\''s'", DeployCommand.shellWord("it's"));
+    }
+
+    @Test
     void theDefaultDirectoryIsReplacedOnEveryRun(@TempDir Path dir) throws Exception {
         writeTree(dir);
         File plan = defaultPlan(dir);

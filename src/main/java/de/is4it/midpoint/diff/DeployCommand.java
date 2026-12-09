@@ -1734,8 +1734,7 @@ public class DeployCommand implements Callable<Integer> {
             File dir = rollback.write(base, server, deployment, revision);
             RollbackPlan.rotate(base, RollbackPlan.DEFAULT_KEEP, deployment);
             status("Rollback plan: " + dir + " (" + rollback.undoableCount() + " object(s) undoable). "
-                    + "Replay with: midgie rollback --url <url>"
-                    + (rollbackPlanDir != null ? " --rollback-plan " + rollbackPlanDir : ""));
+                    + "Replay with: " + rollbackCommand(tree(), app, rollbackPlanDir));
         } catch (Exception e) {
             warn("could not write the rollback plan: " + safe(e.getMessage())
                     + " — this run cannot be rolled back automatically.");
@@ -1831,8 +1830,32 @@ public class DeployCommand implements Callable<Integer> {
 
     /** The command that replays the plan this run wrote, for the line that says where it went. */
     private String applyPlanCommand() {
-        return "midgie deploy " + (planDirDefaulted ? tree() + " --apply-plan" : "--apply-plan " + planDir)
-                + ((planDirDefaulted && app != null) ? " --app " + app : "") + " --url <url>";
+        return "midgie deploy " + (planDirDefaulted ? shellWord(tree()) + " --apply-plan"
+                : "--apply-plan " + shellWord(planDir))
+                + ((planDirDefaulted && app != null) ? " --app " + shellWord(app) : "") + " --url <url>";
+    }
+
+    /**
+     * The command that replays this run's rollback plan. A plan in a folder of its own is named by that folder;
+     * otherwise rollback finds it from the deployment, and a deployment is the path it was given — so the hint
+     * names that path. Without it, the hint run as printed looked for the working directory's deployment, and
+     * after a deploy of one file or one folder found another plan, or none.
+     */
+    static String rollbackCommand(File tree, String app, File rollbackPlanDir) {
+        if (rollbackPlanDir != null) {
+            return "midgie rollback --url <url> --rollback-plan " + shellWord(rollbackPlanDir);
+        }
+        return "midgie rollback " + shellWord(tree) + (app != null ? " --app " + shellWord(app) : "")
+                + " --url <url>";
+    }
+
+    /** {@code value} as one shell word: as it is when nothing in it needs quoting, else in single quotes. */
+    static String shellWord(Object value) {
+        String text = String.valueOf(value);
+        if (!text.isEmpty() && text.matches("[A-Za-z0-9_./:@%+=,~-]+")) {
+            return text;
+        }
+        return "'" + text.replace("'", "'\\''") + "'";
     }
 
     /** Plan directories this run writes to or reads from — never discovery input, even when nested in a path. */

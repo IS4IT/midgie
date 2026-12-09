@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **XML that is not midPoint's is passed over without a warning.** A file whose root element is in another namespace, a Maven `pom.xml` say, no longer earns a warning on every run; it is named with `-v`. A file without a namespace keeps its warning: that is usually a midPoint object missing its `xmlns`.
 - **`diff` on a folder says so.** It took the folder for a file and failed with "not well-formed XML (line 1, column 1 …)"; it now says that diff compares one object, and for a live diff names `deploy <folder> --dry-run`, which does the same for a folder.
+- **The hint that replays a rollback plan names the deployment.** After a deploy of a file or a folder it said `midgie rollback --url <url>`, which looked for the working directory's plan and found another one, or none; it now gives the path that was deployed, quoted where it needs to be.
 
 ## [0.22.0] - 2026-12-09
 
