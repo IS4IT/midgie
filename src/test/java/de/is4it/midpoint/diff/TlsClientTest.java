@@ -33,6 +33,16 @@ class TlsClientTest {
     private HttpsServer server;
     private int port;
 
+    /**
+     * Fix the JDK's hostname check, as on, before any test here builds a client. The JDK reads it once per process,
+     * on the first use of {@code java.net.http}; when this class ran first, the {@code --insecure} test below set
+     * it off for every client after it, and {@link #cacertStillChecksTheName} passed or failed by test order.
+     */
+    @org.junit.jupiter.api.BeforeAll
+    static void fixTheHostnameCheckForThisProcess() {
+        java.net.http.HttpClient.newHttpClient().close();
+    }
+
     @BeforeEach
     void startServer() throws Exception {
         if (!RigTls.available()) {
