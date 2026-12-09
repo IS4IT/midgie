@@ -5,7 +5,7 @@ All notable changes to midgie are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.22.0] - 2026-12-09
 
 ### Added
 
@@ -23,9 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **`-p` is short for `--profile` now, not for `--password`.** A password on the command line is the least safe way to give one; `--password` stays, and `--password-file`, `--password-env` and `MIDPOINT_PASSWORD` are the ways to prefer.
-
 - **The note that the tree has uncommitted changes comes last.** It said near the top of a deploy that changed files are recorded as their committed version, and scrolled away under the objects' rows; it is the run's last line now.
-
 - **A list entry is named by its key, not its number.** The change summary, the notes and the warnings of `deploy` and `diff` wrote an entry of a list as the server numbers it, `logging/classLogger[8]/level`. Where the list has a natural key and the entry fills it in, they name it by that now: `logging/classLogger[package=org.example.mail]/level`. An entry without a key keeps its number, and the `xml` and `json` formats — what is sent to the server — are unchanged.
 - **References inside expressions count for the apply order.** The `libraryRef` of a `<function>` evaluator, and other references held inside an expression, were invisible to deploy: an object could be deployed before the function library it calls. They are read now.
 - **`--scope full` applies only when the run holds every file of the object.** Full scope deletes what the object's files leave out, so deploying one file of an object described by several deleted what the others declare. `deploy` and a live `diff` now read the identity of every object file in the tree (the tree-local config's folder, or the git checkout) and deploy an object with files outside the run under `--scope present`, naming those files in a note; deploy them together and full scope applies. Paths outside any checkout and tree-local config keep full scope as before. The note about an object split across files is printed on untracked runs too now, and names the files from the tree root.
@@ -785,7 +783,8 @@ REST `PATCH` consumes — a thin wrapper around midPoint's own `PrismObject.diff
 - Fat JAR (Java 17), EUPL-1.2, [REUSE](https://reuse.software/)-compliant. CI runs `mvn verify` on JDK 17
   and 21 plus a REUSE licence lint; tagged releases attach the fat JAR.
 
-[Unreleased]: https://github.com/IS4IT/midgie/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/IS4IT/midgie/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/IS4IT/midgie/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/IS4IT/midgie/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/IS4IT/midgie/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/IS4IT/midgie/compare/v0.18.5...v0.19.0
