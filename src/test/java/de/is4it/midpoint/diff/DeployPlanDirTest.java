@@ -148,7 +148,7 @@ class DeployPlanDirTest {
 
     private Result deploy(Path tree, String... extra) {
         List<String> args = new ArrayList<>(List.of("deploy", tree.toString(), "--url", host,
-                "-u", "administrator", "-p", "x", "--no-live-schema"));
+                "-u", "administrator", "--password", "x", "--no-live-schema"));
         args.addAll(List.of(extra));
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;

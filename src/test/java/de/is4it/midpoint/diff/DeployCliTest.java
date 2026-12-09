@@ -243,7 +243,7 @@ class DeployCliTest {
         // The tree costs milliseconds and the server costs seconds, so the question "is there anything to
         // deploy" is answered first. The version check is the first round trip and says so when it fails,
         // which makes its silence the proof that no socket was opened.
-        Result r = run("deploy", dir.toString(), "--url", DEAD_HOST, "-u", "u", "-p", "p");
+        Result r = run("deploy", dir.toString(), "--url", DEAD_HOST, "-u", "u", "--password", "p");
 
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("no midPoint objects"), r.err);
@@ -253,7 +253,7 @@ class DeployCliTest {
 
     @Test
     void aMissingPathIsReportedInsteadOfAConnectionError() {
-        Result r = run("deploy", "/no/such/tree", "--url", DEAD_HOST, "-u", "u", "-p", "p");
+        Result r = run("deploy", "/no/such/tree", "--url", DEAD_HOST, "-u", "u", "--password", "p");
 
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("path does not exist"), r.err);
@@ -267,7 +267,7 @@ class DeployCliTest {
         write(dir, "notadir", "");
 
         Result r = run("deploy", TREE, "--schema-dir", dir.resolve("notadir").toString(),
-                "--url", DEAD_HOST, "-u", "u", "-p", "p");
+                "--url", DEAD_HOST, "-u", "u", "--password", "p");
 
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("--schema-dir is not a directory"), r.err);
@@ -346,14 +346,14 @@ class DeployCliTest {
         // round-trip, so a dead host still surfaces the policy error (not a connection error).
         Path policy = dir.resolve("bad.policy");
         Files.writeString(policy, "**/assignment scope=full\n", StandardCharsets.UTF_8);
-        Result r = run("deploy", TREE, "--url", DEAD_HOST, "--user", "u", "-p", "x", "--policy", policy.toString());
+        Result r = run("deploy", TREE, "--url", DEAD_HOST, "--user", "u", "--password", "x", "--policy", policy.toString());
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("object-only knob"), r.err);
     }
 
     @Test
     void aMissingPolicyFileSaysSo(@TempDir Path dir) {
-        Result r = run("deploy", TREE, "--url", DEAD_HOST, "--user", "u", "-p", "x",
+        Result r = run("deploy", TREE, "--url", DEAD_HOST, "--user", "u", "--password", "x",
                 "--policy", dir.resolve("absent.policy").toString());
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("--policy file does not exist"), r.err);
@@ -456,13 +456,13 @@ class DeployCliTest {
         write(dir, "plan/notes.txt", "reviewed by ops");
 
         String plan = dir.resolve("plan").toString();
-        Result r = run("deploy", dir.toString(), "--url", DEAD_HOST, "-u", "u", "-p", "p", "--plan", plan);
+        Result r = run("deploy", dir.toString(), "--url", DEAD_HOST, "-u", "u", "--password", "p", "--plan", plan);
         assertEquals(2, r.exit, r.err);
         assertTrue(r.err.contains("holds more than a midgie plan"), r.err);
         assertTrue(r.err.contains("001-roles-x.create.xml") && r.err.contains("notes.txt"),
                 "an unmarked file named like a plan file is not a plan's either:\n" + r.err);
 
-        Result overwrite = run("deploy", dir.toString(), "--url", DEAD_HOST, "-u", "u", "-p", "p",
+        Result overwrite = run("deploy", dir.toString(), "--url", DEAD_HOST, "-u", "u", "--password", "p",
                 "--plan", plan, "--overwrite");
         assertEquals(2, overwrite.exit, overwrite.err);
         assertTrue(overwrite.err.contains("holds more than a midgie plan"), "--overwrite does not lift it:\n"
@@ -503,7 +503,7 @@ class DeployCliTest {
     void planWithoutDirKeepsTheTreeInDiscovery() {
         // picocli leaves an empty path for a --plan without DIR, and an empty path resolves to the working
         // directory. Excluded from discovery, it would have hidden a tree given relative to it.
-        Result r = run("deploy", TREE, "--url", DEAD_HOST, "-u", "u", "-p", "p", "--plan");
+        Result r = run("deploy", TREE, "--url", DEAD_HOST, "-u", "u", "--password", "p", "--plan");
         assertEquals(2, r.exit, r.err);
         assertFalse(r.err.contains("no midPoint objects found"), "the tree must still be read:\n" + r.err);
     }

@@ -186,7 +186,7 @@ class RollbackReplayTest {
         if (tree != null) {
             args.add(tree.toString());
         }
-        args.addAll(List.of("--url", host, "-u", "u", "-p", "p", "--yes", "--rollback-plan", run.getPath()));
+        args.addAll(List.of("--url", host, "-u", "u", "--password", "p", "--yes", "--rollback-plan", run.getPath()));
         args.addAll(List.of(extra));
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;

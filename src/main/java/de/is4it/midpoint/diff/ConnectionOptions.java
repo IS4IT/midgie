@@ -47,7 +47,7 @@ public final class ConnectionOptions {
     @Spec(Spec.Target.MIXEE)
     CommandSpec mixee;
 
-    @Option(names = "--profile", paramLabel = "NAME",
+    @Option(names = {"--profile", "-p"}, paramLabel = "NAME",
             description = "Run with a named set of settings from the config files: every key prefixed with the "
                     + "name (prod.url, prod.sources, prod.policy) applies over the plain one. Names are declared "
                     + "with 'profiles = dev, test, prod'.")
@@ -78,7 +78,7 @@ public final class ConnectionOptions {
     @Option(names = {"--user", "-u"}, paramLabel = "USER", description = "REST user (or the MIDPOINT_USER env var).")
     String userOption;
 
-    @Option(names = {"--password", "-p"}, paramLabel = "PASSWORD",
+    @Option(names = "--password", paramLabel = "PASSWORD",
             description = "REST password. INSECURE: visible in ps/shell history — prefer --password-env, "
                     + "--password-file, MIDPOINT_PASSWORD, or the interactive prompt.")
     String passwordOption;

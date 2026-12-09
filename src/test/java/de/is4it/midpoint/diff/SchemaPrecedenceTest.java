@@ -88,7 +88,7 @@ class SchemaPrecedenceTest {
         // schema registration is decided before any object is touched, which is the whole point of asking
         // the question here rather than after a successful deploy.
         List<String> log = debugLogOf(() -> run("deploy", dir.toString(), "--url", host,
-                "-u", "u", "-p", "p", "--dry-run"));
+                "-u", "u", "--password", "p", "--dry-run"));
 
         String registered = line(log, "registering ");
         assertTrue(registered.contains("deploy schema conflict-schema.xml"),

@@ -36,7 +36,7 @@ class RollbackCommandTest {
         File run = planWith(dir, "<server>http://elsewhere:8080/midpoint/ws/rest</server>",
                 "<object type=\"roles\" oid=\"" + OID + "\" name=\"r\" action=\"patched\" version=\"1\"/>");
 
-        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "-p", "p",
+        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "--password", "p",
                 "--rollback-plan", run.getPath(), "--yes");
 
         assertEquals(2, r.exit, r.out + r.err);
@@ -57,7 +57,7 @@ class RollbackCommandTest {
                         + "<deployment>abc123/other-tree</deployment>",
                 "<object type=\"roles\" oid=\"" + OID + "\" name=\"r\" action=\"patched\" version=\"1\"/>");
 
-        Result r = run("rollback", tree.toString(), "--url", DEAD_HOST, "-u", "u", "-p", "p",
+        Result r = run("rollback", tree.toString(), "--url", DEAD_HOST, "-u", "u", "--password", "p",
                 "--rollback-plan", run.getPath(), "--yes");
 
         assertEquals(2, r.exit, r.out + r.err);
@@ -66,7 +66,7 @@ class RollbackCommandTest {
 
     @Test
     void saysSoWhenThereIsNoPlan(@TempDir Path dir) {
-        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "-p", "p",
+        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "--password", "p",
                 "--rollback-plan", dir.resolve("never-written").toString(), "--yes");
 
         assertEquals(2, r.exit, r.out + r.err);
@@ -81,7 +81,7 @@ class RollbackCommandTest {
         writePlan(run, "<server>" + DEAD_REST + "</server>",
                 "<object type=\"roles\" oid=\"" + OID + "\" name=\"made\" action=\"created\"/>");
 
-        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "-p", "p",
+        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "--password", "p",
                 "--rollback-plan", run.getPath(), "--yes");
 
         assertEquals(0, r.exit, r.out + r.err);
@@ -100,7 +100,7 @@ class RollbackCommandTest {
         Files.writeString(new File(broken, RollbackPlan.MANIFEST).toPath(), "<rollbackManifest/>",
                 StandardCharsets.UTF_8);
 
-        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "-p", "p",
+        Result r = run("rollback", "--url", DEAD_HOST, "-u", "u", "--password", "p",
                 "--rollback-plan", base.toString(), "--yes");
 
         assertEquals(0, r.exit, r.out + r.err);

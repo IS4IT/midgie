@@ -517,6 +517,8 @@ class ConfigDefaultsTest {
         assertEquals("prod", Main.profileIn(new String[] {"deploy", "--profile", "prod", "--dry-run"}));
         assertEquals("prod", Main.profileIn(new String[] {"deploy", "--profile=prod"}));
         assertNull(Main.profileIn(new String[] {"deploy", "tree/"}));
+        assertEquals("prod", Main.profileIn(new String[] {"deploy", "-p", "prod"}), "-p is short for --profile");
+        assertEquals("crm.prod", Main.profileIn(new String[] {"deploy", "-pcrm.prod"}));
         assertNull(Main.profileIn(new String[] {"deploy", "--", "--profile", "prod"}));
     }
 
@@ -877,7 +879,7 @@ class ConfigDefaultsTest {
         CommandLine commandLine = Main.commandLine();
         commandLine.setDefaultValueProvider(defaults);
         CommandLine.ParseResult parsed = commandLine.parseArgs("diff", "a.xml", "--url", "https://mp.invalid",
-                "-u", "u", "-p", "p", "--cacert", "src/test/resources/tls/test-ca.crt");
+                "-u", "u", "--password", "p", "--cacert", "src/test/resources/tls/test-ca.crt");
         DiffCommand diff = (DiffCommand) parsed.subcommand().commandSpec().userObject();
 
         java.io.PrintStream originalErr = System.err;

@@ -147,7 +147,7 @@ class DeployUnionTest {
 
     private int deploy(Path dir, String... extra) {
         List<String> args = new ArrayList<>(List.of("deploy", dir.toString(), "--url", host,
-                "-u", "administrator", "-p", "x", "--yes", "--quiet", "--no-live-schema"));
+                "-u", "administrator", "--password", "x", "--yes", "--quiet", "--no-live-schema"));
         args.addAll(List.of(extra));
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;

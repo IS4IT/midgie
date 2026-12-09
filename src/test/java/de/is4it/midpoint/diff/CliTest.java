@@ -167,7 +167,7 @@ class CliTest {
         java.io.InputStream originalIn = System.in;
         try {
             System.setIn(new java.io.FileInputStream(A));
-            run("diff", "-", "--url", DEAD_HOST, "-u", "u", "-p", "p");
+            run("diff", "-", "--url", DEAD_HOST, "-u", "u", "--password", "p");
         } finally {
             System.setIn(originalIn);
         }
@@ -232,7 +232,7 @@ class CliTest {
     void aMissingDesiredFileIsReportedInsteadOfAConnectionError() {
         // The dead host is the point: reading the input used to wait on the schema round trip, so a typo'd
         // path came back as whatever the network said. What failed here is knowable without a socket.
-        Result r = run("diff", "/no/such/desired.xml", "--url", DEAD_HOST, "-u", "u", "-p", "p");
+        Result r = run("diff", "/no/such/desired.xml", "--url", DEAD_HOST, "-u", "u", "--password", "p");
 
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("/no/such/desired.xml"), r.err);
@@ -244,7 +244,7 @@ class CliTest {
         Path broken = dir.resolve("broken.xml");
         Files.writeString(broken, "<role><name>Unclosed</name>", StandardCharsets.UTF_8);
 
-        Result r = run("diff", broken.toString(), "--url", DEAD_HOST, "-u", "u", "-p", "p");
+        Result r = run("diff", broken.toString(), "--url", DEAD_HOST, "-u", "u", "--password", "p");
 
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("not well-formed XML"), r.err);
@@ -252,7 +252,7 @@ class CliTest {
 
     @Test
     void liveDiffChecksItsInputBeforeTheServerToo() {
-        Result r = run("diff", "/no/such/desired.xml", "--url", DEAD_HOST, "-u", "u", "-p", "p");
+        Result r = run("diff", "/no/such/desired.xml", "--url", DEAD_HOST, "-u", "u", "--password", "p");
 
         assertEquals(2, r.exit);
         assertTrue(r.err.contains("no such file or directory"), r.err);

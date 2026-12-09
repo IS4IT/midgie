@@ -265,7 +265,7 @@ class PullCliTest {
         System.setProperty(ConfigDefaults.PATH_PROPERTY, config.toString());
         try {
             assertEquals(0, run(List.of("pull", "--profile", "dev", "--import", "--url", host, "-u", "administrator",
-                    "-p", "x", "--no-live-schema")), stderr);
+                    "--password", "x", "--no-live-schema")), stderr);
         } finally {
             System.clearProperty(ConfigDefaults.PATH_PROPERTY);
         }
@@ -416,7 +416,7 @@ class PullCliTest {
 
     private int pull(Path tree, String... extra) {
         List<String> args = new ArrayList<>(List.of("pull", tree.toString(), "--url", host, "-u", "administrator",
-                "-p", "x", "--no-live-schema"));
+                "--password", "x", "--no-live-schema"));
         args.addAll(List.of(extra));
         return run(args);
     }

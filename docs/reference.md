@@ -37,7 +37,7 @@ natural key — is a managed update and is not refused (see [Choosing a strategy
 
 | flag | meaning |
 |---|---|
-| `--profile NAME` | Run with a [profile](configuration.md#profiles): every config key prefixed with the name (`prod.url`, `prod.sources`, `prod.policy`) applies over the plain one. Command line only. |
+| `--profile NAME`, `-p NAME` | Run with a [profile](configuration.md#profiles): every config key prefixed with the name (`prod.url`, `prod.sources`, `prod.policy`) applies over the plain one. Command line only. |
 | `--url URL` | midPoint base URL (or `MIDPOINT_URL`), e.g. `https://mp.example/midpoint`. A trailing `/ws/rest` is accepted. |
 | `--user USER` | REST user (or `MIDPOINT_USER`). |
 | `--password`, `--password-env VAR`, `--password-file FILE` | Password sources; resolved in the order **`--password` → `--password-env` → `--password-file` → `MIDPOINT_PASSWORD` → interactive prompt**. Prefer anything but `--password` (it is visible in `ps`/shell history). |

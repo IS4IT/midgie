@@ -95,7 +95,7 @@ public class Main implements java.util.concurrent.Callable<Integer> {
      * the exception — it is how you look up what a valid key is called.
      */
     /**
-     * The profile {@code --profile} names in {@code args}, or {@code null}. Read from the raw arguments because
+     * The profile {@code --profile} (or {@code -p}) names in {@code args}, or {@code null}. Read from the raw arguments because
      * a profile changes the defaults, and picocli asks for those before it has parsed anything.
      */
     static String profileIn(String[] args) {
@@ -106,8 +106,12 @@ public class Main implements java.util.concurrent.Callable<Integer> {
             }
             if (args[i].startsWith("--profile=")) {
                 name = args[i].substring("--profile=".length());
-            } else if ("--profile".equals(args[i]) && i + 1 < args.length) {
+            } else if (("--profile".equals(args[i]) || "-p".equals(args[i])) && i + 1 < args.length) {
                 name = args[++i];
+            } else if (args[i].startsWith("-p=")) {
+                name = args[i].substring("-p=".length());
+            } else if (args[i].startsWith("-p") && !args[i].startsWith("--")) {
+                name = args[i].substring(2); // -pprod, as picocli takes a short option's value
             }
         }
         return (name != null && !name.isBlank()) ? name.strip() : null;

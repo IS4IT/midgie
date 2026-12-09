@@ -105,7 +105,7 @@ prod.user = deployer
 
 ```bash
 midgie deploy --profile prod --dry-run
-midgie pull --profile dev --import
+midgie pull -p dev --import            # -p is short for --profile
 ```
 
 With `--profile prod`, every `prod.<key>` applies over the plain `<key>`, whichever file it is in; without the flag, no profile key applies. There is no default profile: which server a run goes to should be readable in the command. The run names the profile, its folders and its server in its first line.

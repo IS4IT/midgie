@@ -67,7 +67,7 @@ class InitCommandTest {
 
     @Test
     void createStateCreatesTheStateObjectAndIsIdempotent(@TempDir Path dir) {
-        Result created = run("init", "--create-state", "--url", url, "-u", "administrator", "-p", "s3cret");
+        Result created = run("init", "--create-state", "--url", url, "-u", "administrator", "--password", "s3cret");
 
         assertEquals(0, created.exit, created.err);
         assertTrue(requests.contains("POST /midpoint/ws/rest/lookupTables"),
@@ -76,7 +76,7 @@ class InitCommandTest {
 
         stateExists = true;
         requests.clear();
-        Result again = run("init", "--create-state", "--url", url, "-u", "administrator", "-p", "s3cret");
+        Result again = run("init", "--create-state", "--url", url, "-u", "administrator", "--password", "s3cret");
 
         assertEquals(0, again.exit, again.err);
         assertFalse(requests.contains("POST /midpoint/ws/rest/lookupTables"),
@@ -89,7 +89,7 @@ class InitCommandTest {
         // Every step writes something. Creating the state object because no flag was given would put an
         // object on someone's server for a command they may only have been reading the help of — and a
         // pipeline whose '--create-state' went missing must fail rather than pass having done nothing.
-        Result result = run("init", "--url", url, "-u", "administrator", "-p", "s3cret");
+        Result result = run("init", "--url", url, "-u", "administrator", "--password", "s3cret");
 
         assertEquals(2, result.exit, result.out);
         assertTrue(requests.isEmpty(), "the server must not be touched: " + requests);
@@ -104,7 +104,7 @@ class InitCommandTest {
         Path tree = Files.createDirectories(dir.resolve("config"));
         Files.writeString(tree.resolve("resource.xml"), resource("Prod"), StandardCharsets.UTF_8);
 
-        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "-p", "s3cret",
+        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "--password", "s3cret",
                 "--write-policy", dir.resolve("midgie.policy").toString());
 
         assertEquals(0, result.exit, result.err);
@@ -124,7 +124,7 @@ class InitCommandTest {
         serve("resources", liveResource("Prod / LDAP *"));
         Path policy = dir.resolve("midgie.policy");
 
-        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "-p", "s3cret",
+        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "--password", "s3cret",
                 "--write-policy", policy.toString());
 
         assertEquals(0, result.exit, result.err);
@@ -364,7 +364,7 @@ class InitCommandTest {
     }
 
     private Result seedPolicy(Path tree, Path policy) {
-        return run("init", tree.toString(), "--url", url, "-u", "administrator", "-p", "s3cret",
+        return run("init", tree.toString(), "--url", url, "-u", "administrator", "--password", "s3cret",
                 "--write-policy", policy.toString());
     }
 
@@ -410,7 +410,7 @@ class InitCommandTest {
         Path tree = Files.createDirectories(dir.resolve("tree"));
         Files.writeString(tree.resolve("resource.xml"), resource("Prod"), StandardCharsets.UTF_8);
 
-        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "-p", "s3cret",
+        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "--password", "s3cret",
                 "--write-policy", tree.toString());
 
         assertEquals(0, result.exit, result.err);
@@ -439,7 +439,7 @@ class InitCommandTest {
             Path existing = dir.resolve("mine" + option + ".txt");
             Files.writeString(existing, "mine\n", StandardCharsets.UTF_8);
 
-            Result result = run("init", option, existing.toString(), "--url", url, "-u", "a", "-p", "b");
+            Result result = run("init", option, existing.toString(), "--url", url, "-u", "a", "--password", "b");
 
             assertEquals(2, result.exit, option + ": " + result.out);
             assertEquals("mine\n", Files.readString(existing, StandardCharsets.UTF_8), option);
@@ -460,7 +460,7 @@ class InitCommandTest {
         Result noConsole = run("init", "--write-properties", properties.toString(), "--write-cacert",
                 dir.resolve("ca.pem").toString(), "--url", url);
         Result brokenMarkers = run("init", dir.toString(), "--write-properties", properties.toString(),
-                "--write-policy", policy.toString(), "--url", url, "-u", "administrator", "-p", "s3cret");
+                "--write-policy", policy.toString(), "--url", url, "-u", "administrator", "--password", "s3cret");
 
         for (Result result : List.of(noServer, noConsole, brokenMarkers)) {
             assertEquals(2, result.exit, result.err);
@@ -506,7 +506,7 @@ class InitCommandTest {
         Assumptions.assumeTrue(initRepository(dir), "git is not usable here");
 
         Result result = run("init", dir.toString(), "--app", "billing", "--create-state",
-                "--url", url, "-u", "administrator", "-p", "s3cret");
+                "--url", url, "-u", "administrator", "--password", "s3cret");
 
         assertEquals(0, result.exit, result.err);
         assertTrue(result.out.contains("tracked as 'billing'"), result.out);
@@ -521,7 +521,7 @@ class InitCommandTest {
         Files.writeString(existing, "# mine\n", StandardCharsets.UTF_8);
 
         Result result = run("init", "--create-state", "--write-properties", existing.toString(),
-                "--url", url, "-u", "administrator", "-p", "s3cret");
+                "--url", url, "-u", "administrator", "--password", "s3cret");
 
         assertEquals(2, result.exit, result.err);
         assertEquals("# mine\n", Files.readString(existing, StandardCharsets.UTF_8), "left untouched");
@@ -538,7 +538,7 @@ class InitCommandTest {
                 StandardCharsets.UTF_8);
         Path policy = dir.resolve("midgie.policy");
 
-        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "-p", "s3cret",
+        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "--password", "s3cret",
                 "--write-policy", policy.toString());
 
         assertEquals(0, result.exit, result.err);
@@ -580,7 +580,7 @@ class InitCommandTest {
         Files.writeString(tree.resolve("org.xml"), org("people"), StandardCharsets.UTF_8);
         Path policy = dir.resolve("midgie.policy");
 
-        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "-p", "s3cret",
+        Result result = run("init", tree.toString(), "--url", url, "-u", "administrator", "--password", "s3cret",
                 "--write-policy", policy.toString());
 
         assertEquals(0, result.exit, result.err);

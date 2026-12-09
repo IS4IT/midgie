@@ -263,7 +263,7 @@ class DeployScopeTest {
     private int deploy(List<Path> paths, String... extra) {
         List<String> args = new ArrayList<>(List.of("deploy"));
         paths.forEach(path -> args.add(path.toString()));
-        args.addAll(List.of("--url", host, "-u", "administrator", "-p", "x", "--yes", "--no-live-schema",
+        args.addAll(List.of("--url", host, "-u", "administrator", "--password", "x", "--yes", "--no-live-schema",
                 "--no-rollback-plan"));
         args.addAll(List.of(extra));
         PrintStream originalOut = System.out;
