@@ -169,6 +169,9 @@ final class Discovery {
             schemas.add(new SchemaFile(file, root, SchemaSupport.targetNamespace(root),
                     SchemaSupport.importedNamespaces(root), null));
             LOG.trace("classify {} → raw XSD schema", file);
+        } else if (isForeign(root)) {
+            LOG.debug("skipped {}: its root element <{}> is in {}, not a midPoint namespace", file,
+                    root.getLocalName(), root.getNamespaceURI());
         } else if ("schema".equals(root.getLocalName()) && COMMON_3_NAMESPACE.equals(root.getNamespaceURI())) {
             try {
                 PrismObject<? extends Objectable> object = prismContext.parseObject(file);
@@ -184,6 +187,20 @@ final class Discovery {
             objectFiles.add(file);
             LOG.trace("classify {} → candidate object ({})", file, root.getLocalName());
         }
+    }
+
+    /**
+     * Whether {@code root} says outright that its file is some other XML: a namespace that is neither
+     * midPoint's nor prism's. Such a file — a Maven {@code pom.xml} next to the objects, say — is no object
+     * written wrongly, so it is passed over without the warning every run would otherwise repeat. A root
+     * without a namespace is not foreign: that is what a midPoint object looks like when its {@code xmlns}
+     * was forgotten, and it keeps its warning.
+     */
+    static boolean isForeign(Element root) {
+        String namespace = root.getNamespaceURI();
+        return namespace != null && !namespace.isEmpty()
+                && !namespace.startsWith("http://midpoint.evolveum.com/")
+                && !namespace.startsWith("http://prism.evolveum.com/");
     }
 
     /**

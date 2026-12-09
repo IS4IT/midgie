@@ -120,6 +120,21 @@ class DeployCliTest {
         assertFalse(r.err.contains("notes.xml"), r.err);
     }
 
+    @Test
+    void xmlInAnotherNamespaceIsPassedOverWithoutAWarning(@TempDir Path dir) throws IOException {
+        // A pom.xml beside the objects lets IntelliJ put midPoint's schema on the classpath; it is not an
+        // object written wrongly, so a warning on every run would only teach people to ignore warnings.
+        write(dir, "pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">"
+                + "<modelVersion>4.0.0</modelVersion></project>");
+        write(dir, "role.xml", roleNoOid("Kept", ""));
+
+        Result r = run("deploy", dir.toString());
+
+        assertEquals(0, r.exit, r.err);
+        assertTrue(r.out.contains("Apply order (1 step)"), r.out);
+        assertFalse(r.err.contains("pom.xml"), r.err);
+    }
+
     // --- fragment / identity model ---
 
     @Test
