@@ -14,28 +14,37 @@
 
 ## Setting up a project
 
-The project IntelliJ opens holds the tree, a `pom.xml` and IntelliJ's own `.idea` folder. The tree may be the project folder itself or a folder in it; midgie passes the pom over either way, as it does any XML that is not in a midPoint namespace.
+The project IntelliJ opens holds the tree in a folder of its own, `objects/` as in Studio's own projects, and beside it a `pom.xml`, IntelliJ's `.idea` folder and Studio's credentials file. Keeping the tree apart keeps what midgie deploys apart from what the editor needs, and `init --write-idea` sets that layout up.
 
 ```
 my-project/                ← the folder opened in IntelliJ
   pom.xml                  ← written by init --write-idea
+  .gitignore               ← keeps credentials.kdbx out
+  credentials.kdbx         ← Studio's accounts, encrypted
   .idea/                   ← IntelliJ's, and Studio's environments
   objects/                 ← the tree
     .midgie.properties     ← profiles = dev, test, prod
     …
 ```
 
-**1. Let midgie write the project's files.** From inside the tree:
+**1. Let midgie set the project up.** From inside the tree, or from the project folder:
 
 ```bash
 cd objects
 midgie init --write-idea ..          # the project folder; without a value, the working directory
 ```
 
-It writes two things into the project folder:
+First the layout. It asks before it changes it (`--yes` answers for you; without a terminal and without `--yes`, it leaves the layout as it is and says so):
+
+- **A tree at the project folder's root**, its `.midgie.properties` beside where the pom goes, is moved into `objects/`: the `.midgie.properties`, every midPoint XML and XSD file at the top, every folder holding one, and what the tree's config names by a relative path, a policy file say. The project's own files stay: `.git`, `.idea`, a README, folders without midPoint XML. A relative path in the config that points outside the project would mean something else from `objects/`, so a tree with one is not moved, and the run says which. Commit the move before the next pull or deploy. midgie tracks the moved files as moved, not as removed; only the rollback plans of deploys made before the move stay with the old paths.
+- **A project folder without a tree** gets an `objects/` with a tree-local `.midgie.properties`, ready for its `profiles = …`. An `objects/` already there, as in a project Studio created, gets just the file.
+
+Then it writes three things into the project folder:
 
 - **`pom.xml`**, depending on midPoint's `model-impl` in the version midgie bundles. Studio does not carry midPoint's schema itself: it finds the XSDs among the project's libraries, and without them every midPoint namespace in a file is marked "URI is not registered". The same dependency gives Groovy completion for `midpoint.` and `basic.`.
 - **Studio's environments**, in `.idea/midpoint.xml`: one per profile the tree's `.midgie.properties` declares, named like the profile, going to the server your config gives it (`prod.url` in `~/.midgie.properties`), with `insecure` as Studio's *Ignore SSL errors*. Profiles that only your own file declares, those of other trees, stay out, and so does a profile without a server, with a note. No account or password goes there: Studio keeps those in its own encrypted store and asks for them.
+
+- **`/credentials.kdbx` in `.gitignore`.** Studio keeps the accounts of its environments in that file in the project folder, encrypted with its master password; in the repository, anyone with a clone could try that password offline.
 
 It also adds `/midpoint.xml` to `.idea/.gitignore`: the environments name servers from your own config, and committed, every clone would get them. If the file is committed already, the run says how to stop that.
 
@@ -43,7 +52,7 @@ It also adds `/midpoint.xml` to `.idea/.gitignore`: the environments name server
 
 **2. Open the project folder in IntelliJ.** It loads `pom.xml` as a Maven project and downloads the dependencies, which takes a while the first time. Studio then offers its MidPoint facet ("Frameworks detected"); accept it, or add it under Project Structure → Facets. Running `init --write-idea` while the project is open, let IntelliJ reload what changed.
 
-**3. Pick an environment and sign in.** Select one in Studio's environment list in the toolbar, enter the account in its settings, and run Test Connection. Studio reads the extension schemas and connector schemas from that server, so completion inside `<extension>` and a resource's connector configuration works from then on.
+**3. Pick an environment and sign in.** Select one in Studio's environment list in the toolbar, enter the account in its settings, and run Test Connection. midgie leaves the account to you on purpose: Studio stores it in its encrypted `credentials.kdbx`, not beside the environment, and Studio does not ask for a password it has not got, so a Test Connection before this fails to sign in. The account stays with the environment when `init --write-idea` runs again. Studio reads the extension schemas and connector schemas from that server, so completion inside `<extension>` and a resource's connector configuration works from then on.
 
 **4. Install the tools** (see [below](#the-tools)), so pull, deploy, diff and rollback are a right-click away.
 

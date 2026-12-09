@@ -277,6 +277,28 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
     }
 
     /**
+     * Whether a config key holds a path: {@code sources}, or an option of any command that takes a file or
+     * directory, by the option's name — the key's last segment, so {@code prod.policy} and
+     * {@code midgie.deploy.rollback-plan} count as well as {@code policy}.
+     */
+    static boolean isPathKey(CommandLine root, String key) {
+        String name = key.substring(key.lastIndexOf('.') + 1);
+        if (SOURCES_KEY.equals(name)) {
+            return true;
+        }
+        java.util.Deque<CommandLine> commands = new java.util.ArrayDeque<>(List.of(root));
+        while (!commands.isEmpty()) {
+            CommandLine command = commands.pop();
+            OptionSpec option = command.getCommandSpec().findOption("--" + name);
+            if (option != null && isPathOption(option)) {
+                return true;
+            }
+            commands.addAll(command.getSubcommands().values());
+        }
+        return false;
+    }
+
+    /**
      * The files' value for {@code option} as {@code command} would see it under the selected profile, or
      * {@code null}. The files only: an environment variable such as {@code MIDPOINT_URL} describes the process
      * it is set in, not the profile.
@@ -741,7 +763,7 @@ final class ConfigDefaults implements CommandLine.IDefaultValueProvider {
      * not valid UTF-8, as Java's own resource bundles do. {@code Properties.load} of a stream reads ISO-8859-1
      * outright, so a password or proxy user with a character beyond ASCII arrived garbled.
      */
-    private static Properties read(File file) throws IOException {
+    static Properties read(File file) throws IOException {
         Properties properties = new Properties();
         byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
         String text;

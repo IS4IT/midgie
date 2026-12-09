@@ -170,7 +170,7 @@ Seeds a starter policy file for a tree: see [Seeding one with `init --write-poli
 
 ### `init --write-idea`
 
-`init --write-idea DIR` sets `DIR` (by default the working directory) up as an IntelliJ IDEA project for the midPoint Studio plugin: a `pom.xml` that puts midPoint's schema on the project's classpath, and a Studio environment for every profile the tree's `.midgie.properties` declares, going to the server your config gives that profile. The tree is the working directory's, so run it from inside the tree. It needs no server, and is safe to run again: an existing pom has only its `midpoint.version` changed, and only environments named like a profile are touched. [Using midgie with midPoint Studio](studio.md#setting-up-a-project) covers the rest.
+`init --write-idea DIR` sets `DIR` (by default the working directory) up as an IntelliJ IDEA project for the midPoint Studio plugin, with the tree in `DIR/objects`: a `pom.xml` that puts midPoint's schema on the project's classpath, a Studio environment for every profile the tree's `.midgie.properties` declares, going to the server your config gives that profile, and Studio's credentials file in `.gitignore`. It offers to move a tree at `DIR`'s root into `objects/`, and to create `objects/` when `DIR` holds no tree; `--yes` takes the offers without asking. The tree is the working directory's, else the one folder of `DIR` holding a `.midgie.properties`. It needs no server, and is safe to run again: an existing pom has only its `midpoint.version` changed, and only environments named like a profile are touched. [Using midgie with midPoint Studio](studio.md#setting-up-a-project) covers the rest.
 
 ```bash
 cd objects && midgie init --write-idea ..

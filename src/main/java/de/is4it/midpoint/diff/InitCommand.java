@@ -145,17 +145,18 @@ public class InitCommand implements Callable<Integer> {
 
     @Option(names = "--write-idea", paramLabel = "DIR", arity = "0..1", fallbackValue = ".",
             description = "Set DIR (or no value, meaning the working directory) up as an IntelliJ IDEA project for "
-                    + "the midPoint Studio plugin: a pom.xml that puts midPoint's schema on the project's classpath, "
-                    + "and a Studio environment for every profile the tree's .midgie.properties declares, going to "
-                    + "the server your config gives that profile. The tree is the working directory's, as for "
-                    + "every command: run it from inside the tree ('--write-idea ..' when the project folder is "
-                    + "the one above). "
-                    + "Safe to run again: an existing pom.xml has only its midpoint.version updated, and only "
-                    + "environments named like a profile are changed.")
+                    + "the midPoint Studio plugin, the tree in DIR/objects: a pom.xml that puts midPoint's schema on "
+                    + "the project's classpath, a Studio environment for every profile the tree's .midgie.properties "
+                    + "declares, going to the server your config gives that profile, and Studio's credentials file "
+                    + "in .gitignore. Offers to move a tree at DIR's root into objects/, or to create objects/ when "
+                    + "DIR holds no tree. The tree is the working directory's, else the one folder of DIR that holds "
+                    + "a .midgie.properties. Safe to run again: an existing pom.xml has only its midpoint.version "
+                    + "updated, and only environments named like a profile are changed.")
     File writeIdea;
 
     @Option(names = {"--yes", "-y"},
-            description = "Answer the --write-cacert trust prompt with yes (required in non-interactive use).")
+            description = "Answer the --write-cacert trust prompt, and the offers of --write-idea to move or create "
+                    + "the tree, with yes (required in non-interactive use).")
     boolean assumeYes;
 
     @Option(names = {"--quiet", "-q"},
@@ -253,8 +254,7 @@ public class InitCommand implements Callable<Integer> {
             System.err.println("midgie: " + brokenPolicy);
             return EXIT_ERROR;
         }
-        List<IdeaProject.Environment> environments = List.of();
-        List<String> ideaNotes = new ArrayList<>();
+        IdeaPlan idea = null;
         if (writeIdea != null) {
             if (Io.isStdout(writeIdea) || !writeIdea.isDirectory()) {
                 System.err.println("midgie: --write-idea takes the folder to open in IntelliJ; " + writeIdea
@@ -262,7 +262,7 @@ public class InitCommand implements Callable<Integer> {
                 return EXIT_ERROR;
             }
             try {
-                environments = ideaEnvironments(ideaNotes);
+                idea = planIdea();
             } catch (Exception e) {
                 System.err.println("midgie: " + (e.getMessage() != null ? e.getMessage() : e.toString()));
                 LOG.trace("init --write-idea: reading the profiles failed", e);
@@ -287,8 +287,8 @@ public class InitCommand implements Callable<Integer> {
                                 + "to repeat, then move it to ~/.midgie.properties or point $MIDGIE_CONF at it.");
             }
             // Offline too: the editor's set-up reads the config files and writes two files, nothing more.
-            if (writeIdea != null) {
-                writeIdea(environments, ideaNotes);
+            if (idea != null) {
+                writeIdea(idea);
             }
             // Needs the host, but no account: you cannot authenticate to a server you do not trust yet.
             if (writeCacert != null) {
@@ -346,32 +346,151 @@ public class InitCommand implements Callable<Integer> {
         }
     }
 
+    /** What the project's layout needs: nothing, the tree moved into {@code objects/}, or a tree created there. */
+    private enum LayoutStep { NONE, MOVE, CREATE }
+
     /**
-     * The Studio environments {@code --write-idea} writes: one for every profile the tree's own
-     * {@code .midgie.properties} declares, going to the server the config files give it. Profiles that only a
-     * user's file declares are left out, since that file may hold the profiles of every tree its owner works
-     * on. Why a profile gets none is added to {@code notes}.
-     *
-     * <p>The tree is the working directory's, found the way every command finds its config: the files were
-     * read, and checked, from there before this command was parsed, so another tree's profiles could not be
-     * resolved here anyway.
+     * What {@code --write-idea} will do, settled before anything is written: the project folder, the tree's
+     * config file (or {@code null}), the environments its profiles give, the layout step to offer, the entries
+     * a move takes along, and notes on what is left out and why.
      */
-    private List<IdeaProject.Environment> ideaEnvironments(List<String> notes) throws Exception {
-        File start = new File(System.getProperty("user.dir", "."));
-        ConfigDefaults.TreeFile treeFile = ConfigDefaults.locateTreeFile(start);
-        if (treeFile.file() == null) {
-            notes.add("No Studio environments: " + (treeFile.ignored() != null
-                    ? "not reading " + treeFile.ignored()
-                    : "no .midgie.properties applies to " + start.getAbsoluteFile() + "; run this inside the tree")
-                    + ". They are made from the profiles a tree declares.");
-            return List.of();
+    private record IdeaPlan(File project, File treeFile, List<IdeaProject.Environment> environments,
+            LayoutStep step, List<File> entries, List<String> notes) {
+    }
+
+    private IdeaPlan planIdea() throws Exception {
+        File project = writeIdea.getAbsoluteFile().toPath().normalize().toFile();
+        List<String> notes = new ArrayList<>();
+        boolean[] blocked = {false};
+        File treeFile = ideaTreeFile(project, notes, blocked);
+        List<IdeaProject.Environment> environments =
+                (treeFile != null) ? ideaEnvironments(treeFile, notes) : List.of();
+
+        LayoutStep step = LayoutStep.NONE;
+        List<File> entries = new ArrayList<>();
+        if (treeFile == null) {
+            if (!blocked[0]) {
+                step = LayoutStep.CREATE;
+            }
+        } else if (treeFile.getParentFile().equals(project)) {
+            entries.addAll(IdeaProject.treeEntries(project));
+            String blocker = new File(project, IdeaProject.TREE_DIR).exists()
+                    ? new File(project, IdeaProject.TREE_DIR) + " is there already"
+                    : moveBlocker(project, treeFile, entries);
+            if (blocker == null) {
+                step = LayoutStep.MOVE;
+            } else {
+                notes.add("The tree stays at the root of " + project + ": " + blocker + ".");
+            }
+        } else if (!treeFile.toPath().startsWith(project.toPath())) {
+            notes.add("Note: the tree " + treeFile.getParentFile() + " is not inside " + project
+                    + ", and IntelliJ shows only what is in the project folder.");
         }
-        ConfigDefaults config = ConfigDefaults.load(treeFile.file());
+        return new IdeaPlan(project, treeFile, environments, step, entries, notes);
+    }
+
+    /**
+     * The tree's config file: the working directory's, found as every command finds it; else the one folder of
+     * {@code project} that holds a {@code .midgie.properties}. {@code null} when there is none — or when there
+     * is one that is not read, or several to choose from, which {@code blocked} says, so that no tree is
+     * created beside them.
+     */
+    private static File ideaTreeFile(File project, List<String> notes, boolean[] blocked) {
+        ConfigDefaults.TreeFile own = ConfigDefaults.locateTreeFile(new File(System.getProperty("user.dir", ".")));
+        if (own.file() != null) {
+            return own.file().getAbsoluteFile().toPath().normalize().toFile();
+        }
+        if (own.ignored() != null) {
+            notes.add("No Studio environments: not reading " + own.ignored() + ".");
+            blocked[0] = true;
+            return null;
+        }
+        List<File> found = new ArrayList<>();
+        File[] folders = project.listFiles(File::isDirectory);
+        if (folders != null) {
+            java.util.Arrays.sort(folders);
+            for (File folder : folders) {
+                if (new File(folder, ConfigDefaults.TREE_FILE).isFile()) {
+                    found.add(folder);
+                }
+            }
+        }
+        if (found.size() > 1) {
+            List<String> names = new ArrayList<>();
+            for (File folder : found) {
+                names.add(folder.getName());
+            }
+            notes.add("No Studio environments: " + project + " holds several trees (" + String.join(", ", names)
+                    + "); run this inside the one whose profiles Studio should know.");
+            blocked[0] = true;
+            return null;
+        }
+        if (found.size() == 1) {
+            ConfigDefaults.TreeFile sub = ConfigDefaults.locateTreeFile(found.get(0));
+            if (sub.file() == null) {
+                notes.add("No Studio environments: not reading " + sub.ignored() + ".");
+                blocked[0] = true;
+                return null;
+            }
+            return sub.file().getAbsoluteFile().toPath().normalize().toFile();
+        }
+        return null;
+    }
+
+    /**
+     * Why a tree at {@code project}'s root cannot move into {@code objects/}, or {@code null}. A relative path in
+     * its config is read from the config file's folder, so it keeps its meaning when what it names moves along:
+     * an entry it names is added to {@code entries}, a policy file beside the tree say. One that points outside
+     * the project, or at one of the project's own files, would mean something else from {@code objects/}.
+     */
+    private String moveBlocker(File project, File treeFile, List<File> entries) throws IOException {
+        java.nio.file.Path root = project.toPath();
+        java.util.Properties raw = ConfigDefaults.read(treeFile);
+        for (String key : new java.util.TreeSet<>(raw.stringPropertyNames())) {
+            if (!ConfigDefaults.isPathKey(spec.root().commandLine(), key)) {
+                continue;
+            }
+            for (String part : raw.getProperty(key).split(",")) {
+                String value = part.strip();
+                if (value.isEmpty() || new File(value).isAbsolute()) {
+                    continue;
+                }
+                java.nio.file.Path resolved = root.resolve(value).normalize();
+                if (!resolved.startsWith(root)) {
+                    return key + " = " + value + " in " + treeFile + " points outside it, and would point somewhere "
+                            + "else from " + IdeaProject.TREE_DIR + "/; write it as an absolute path first";
+                }
+                if (resolved.equals(root)) {
+                    continue;
+                }
+                File top = new File(project, root.relativize(resolved).getName(0).toString());
+                if (entries.contains(top)) {
+                    continue;
+                }
+                if (IdeaProject.isProjectOwn(top.getName())) {
+                    return key + " = " + value + " in " + treeFile + " names " + top.getName()
+                            + ", which is the project's and stays where it is";
+                }
+                if (top.exists()) {
+                    entries.add(top);
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The Studio environments {@code --write-idea} writes: one for every profile {@code treeFile} declares, going
+     * to the server the config files give it. Profiles that only a user's file declares are left out, since that
+     * file may hold the profiles of every tree its owner works on. Why a profile gets none is added to
+     * {@code notes}.
+     */
+    private List<IdeaProject.Environment> ideaEnvironments(File treeFile, List<String> notes) throws Exception {
+        ConfigDefaults config = ConfigDefaults.load(treeFile);
         config.validate(spec.root().commandLine());
-        List<String> names = config.profilesDeclaredIn(treeFile.file());
+        List<String> names = config.profilesDeclaredIn(treeFile);
         if (names.isEmpty()) {
-            notes.add("No Studio environments: " + treeFile.file() + " declares no profiles "
-                    + "('profiles = dev, prod').");
+            notes.add("No Studio environments: " + treeFile + " declares no profiles ('profiles = dev, prod').");
             return List.of();
         }
         List<IdeaProject.Environment> environments = new ArrayList<>();
@@ -396,34 +515,78 @@ public class InitCommand implements Callable<Integer> {
         return environments;
     }
 
-    /** Write the pom and Studio's environments into {@code writeIdea}, saying what was done. */
-    private void writeIdea(List<IdeaProject.Environment> environments, List<String> notes) throws IOException {
+    /** Carry out {@code plan}: the layout step if accepted, then the pom, the environments and the ignores. */
+    private void writeIdea(IdeaPlan plan) throws IOException {
         String version = VersionSupport.compileTimeVersion();
         if (version == null) {
             throw new IOException("this build does not say which midPoint version it bundles, so the pom.xml "
                     + "cannot name one.");
         }
-        status(IdeaProject.writePom(writeIdea, version));
-        if (!environments.isEmpty()) {
-            for (String line : IdeaProject.writeEnvironments(writeIdea, environments)) {
+        File project = plan.project();
+        if (plan.step() == LayoutStep.MOVE) {
+            List<String> names = new ArrayList<>();
+            for (File entry : plan.entries()) {
+                names.add(entry.getName());
+            }
+            if (offer("the tree stays at the root of " + project + ".",
+                    "The tree is at the root of %s. Move it into %s/ (%s)? [y/N] ", project, IdeaProject.TREE_DIR,
+                    String.join(", ", names))) {
+                File target = IdeaProject.moveTree(project, plan.entries());
+                status("Moved " + String.join(", ", names) + " into " + target + ". Commit the move before the "
+                        + "next pull or deploy, and run midgie from " + target + " from now on. Rollback plans of "
+                        + "deploys made before stay with the old paths.");
+            }
+        } else if (plan.step() == LayoutStep.CREATE) {
+            File tree = new File(project, IdeaProject.TREE_DIR);
+            if (offer("no tree was created.", "%s holds no midgie tree (no .midgie.properties). Make %s one? [y/N] ",
+                    project, tree)) {
+                File created = IdeaProject.createTree(project,
+                        PropertiesTemplate.render(spec.root(), true).stripTrailing() + "\n");
+                status("Wrote " + created + ". Declare the profiles there ('profiles = dev, prod'), give them "
+                        + "their servers in ~/.midgie.properties, and run this again for Studio's environments.");
+            }
+        }
+
+        status(IdeaProject.writePom(project, version));
+        if (!plan.environments().isEmpty()) {
+            for (String line : IdeaProject.writeEnvironments(project, plan.environments())) {
                 status(line);
             }
-            File state = new File(writeIdea, IdeaProject.STUDIO_STATE);
-            GitRevision git = GitRevision.of(writeIdea.getAbsoluteFile());
+            File state = new File(project, IdeaProject.STUDIO_STATE);
+            GitRevision git = GitRevision.of(project);
             if (git.isRepository()) {
-                String relative = git.repoRelative(state.getAbsoluteFile());
+                String relative = git.repoRelative(state);
                 if (relative != null && git.blobAtHead(relative) != null) {
                     status("Note: " + state + " is committed, so .gitignore does not keep it out; "
                             + "'git rm --cached " + state + "' does.");
                 }
             }
         }
-        for (String note : notes) {
+        String credentials = IdeaProject.ignoreStudioCredentials(project);
+        if (credentials != null) {
+            status(credentials + " Studio keeps the accounts of its environments there.");
+        }
+        for (String note : plan.notes()) {
             status(note);
         }
-        status("Open " + writeIdea.getAbsoluteFile().toPath().normalize() + " in IntelliJ IDEA: it loads the "
-                + "pom.xml as a Maven project, and Studio offers its MidPoint facet. If the project is open, let "
-                + "IntelliJ reload it.");
+        status("Open " + project + " in IntelliJ IDEA: it loads the pom.xml as a Maven project, and Studio offers "
+                + "its MidPoint facet. If the project is open, let IntelliJ reload it.");
+    }
+
+    /**
+     * Ask {@code question}, or take {@code --yes} for an answer. Without a terminal to ask in, the offer is not
+     * taken, and the run says so — {@code declined} names what stays as it is — and goes on with the rest.
+     */
+    private boolean offer(String declined, String question, Object... args) {
+        if (assumeYes) {
+            return true;
+        }
+        Console console = Io.console();
+        if (console == null) {
+            status("Not asked, so " + declined + " Run this in a terminal to be asked, or with --yes.");
+            return false;
+        }
+        return Confirmation.decide(false, true, console.readLine(question, args)) == Confirmation.PROCEED;
     }
 
     /**

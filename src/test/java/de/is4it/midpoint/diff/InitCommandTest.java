@@ -845,6 +845,79 @@ class InitCommandTest {
         assertEquals(0, again.exit, again.err);
         assertTrue(again.out.contains("already names midPoint"), again.out);
         assertTrue(again.out.contains("already go where the profiles do"), again.out);
+        assertEquals(1, countOf(Files.readString(project.resolve(".gitignore"), StandardCharsets.UTF_8),
+                "/credentials.kdbx"), "Studio's credentials are ignored once");
+        assertFalse(Files.exists(project.resolve("objects")), "not asked, so the tree stays: " + again.out);
+        assertTrue(again.out.contains("Not asked, so the tree stays"), again.out);
+    }
+
+    @Test
+    void aTreeAtTheProjectsRootMovesIntoObjectsWithWhatItsConfigNames(@TempDir Path dir) throws Exception {
+        Path project = Files.createDirectories(dir.resolve("project"));
+        Files.writeString(project.resolve(".midgie.properties"), "profiles = dev\npolicy = midgie.policy\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(project.resolve("midgie.policy"), "", StandardCharsets.UTF_8);
+        Files.createDirectories(project.resolve("roles"));
+        Files.writeString(project.resolve("roles/a.xml"), "<role xmlns=\"" + NS + "\"><name>a</name></role>",
+                StandardCharsets.UTF_8);
+        Files.writeString(project.resolve("top.xml"), "<role xmlns=\"" + NS + "\"><name>top</name></role>",
+                StandardCharsets.UTF_8);
+        Files.writeString(project.resolve("README.md"), "# mine", StandardCharsets.UTF_8);
+        Files.createDirectories(project.resolve("docs"));
+        Files.writeString(project.resolve("docs/notes.md"), "notes", StandardCharsets.UTF_8);
+
+        Result result = withUserConfig(dir, "dev.url = http://dev.example/midpoint\n", project,
+                () -> run("init", "--write-idea", project.toString(), "--yes"));
+
+        assertEquals(0, result.exit, result.err);
+        Path tree = project.resolve("objects");
+        for (String moved : new String[] {".midgie.properties", "midgie.policy", "roles/a.xml", "top.xml"}) {
+            assertTrue(Files.exists(tree.resolve(moved)), moved + " moves with the tree: " + result.out);
+            assertFalse(Files.exists(project.resolve(moved)), moved + " is gone from the root");
+        }
+        assertTrue(Files.exists(project.resolve("README.md")), "the project's own files stay");
+        assertTrue(Files.exists(project.resolve("docs/notes.md")), "a folder without midPoint XML stays");
+        assertTrue(Files.exists(project.resolve("pom.xml")), "the pom goes into the project, not the tree");
+        assertTrue(Files.readString(project.resolve(".idea/midpoint.xml"), StandardCharsets.UTF_8)
+                .contains("http://dev.example/midpoint"), "the profiles were read before the move");
+        assertTrue(Files.readString(project.resolve(".gitignore"), StandardCharsets.UTF_8)
+                .contains("/credentials.kdbx"));
+        assertTrue(result.out.contains("Commit the move"), result.out);
+    }
+
+    @Test
+    void aPathOutsideTheProjectKeepsTheTreeWhereItIs(@TempDir Path dir) throws Exception {
+        Path project = Files.createDirectories(dir.resolve("project"));
+        Files.writeString(project.resolve(".midgie.properties"), "rollback-plan = ../nets\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(project.resolve("top.xml"), "<role xmlns=\"" + NS + "\"><name>top</name></role>",
+                StandardCharsets.UTF_8);
+
+        Result result = withUserConfig(dir, "", project,
+                () -> run("init", "--write-idea", project.toString(), "--yes"));
+
+        assertEquals(0, result.exit, result.err);
+        assertFalse(Files.exists(project.resolve("objects")), result.out);
+        assertTrue(Files.exists(project.resolve("top.xml")), result.out);
+        assertTrue(result.out.contains("rollback-plan = ../nets") && result.out.contains("points outside"),
+                result.out);
+    }
+
+    @Test
+    void aProjectWithoutATreeGetsObjectsWhenAsked(@TempDir Path dir) throws Exception {
+        Path project = Files.createDirectories(dir.resolve("project"));
+
+        Result unasked = withUserConfig(dir, "", project, () -> run("init", "--write-idea", project.toString()));
+        assertEquals(0, unasked.exit, unasked.err);
+        assertFalse(Files.exists(project.resolve("objects")), "not without being asked: " + unasked.out);
+        assertTrue(unasked.out.contains("Not asked, so no tree was created"), unasked.out);
+
+        Result result = withUserConfig(dir, "", project,
+                () -> run("init", "--write-idea", project.toString(), "--yes"));
+        assertEquals(0, result.exit, result.err);
+        String template = Files.readString(project.resolve("objects/.midgie.properties"), StandardCharsets.UTF_8);
+        assertTrue(template.contains("NOT settable here"), "the tree-local template: " + template);
+        assertTrue(result.out.contains("Declare the profiles there"), result.out);
     }
 
     @Test

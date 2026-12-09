@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -57,7 +58,142 @@ final class IdeaProject {
     record Environment(String name, String url, boolean ignoreSslErrors) {
     }
 
+    /** The folder of the project that holds the tree, as Studio's own projects name theirs. */
+    static final String TREE_DIR = "objects";
+
+    /** Studio's credentials database, a KeePass file it creates in the project folder. */
+    static final String STUDIO_CREDENTIALS = "credentials.kdbx";
+
+    /** What sits at a project's root and is never the tree's, whatever it holds. */
+    private static final Set<String> PROJECT_OWN = Set.of(TREE_DIR, POM_NAME, STUDIO_CREDENTIALS, "target");
+
     private IdeaProject() {
+    }
+
+    // --- the project's layout ---
+
+    /** Whether a top-level {@code name} is the project's own, never the tree's. */
+    static boolean isProjectOwn(String name) {
+        return name.startsWith(".") || PROJECT_OWN.contains(name) || name.endsWith(".iml");
+    }
+
+    /**
+     * The entries at {@code dir}'s top that belong to a tree rooted there: its {@code .midgie.properties}, every
+     * midPoint XML or XSD file, and every folder holding one — what a run of the tree reads. The project's own
+     * files stay: dot-files and dot-folders ({@code .git}, {@code .idea}), the pom, IntelliJ's module files,
+     * Studio's credentials, and anything that holds no midPoint XML, a README say.
+     */
+    static List<File> treeEntries(File dir) {
+        List<File> entries = new ArrayList<>();
+        File[] all = dir.listFiles();
+        if (all == null) {
+            return entries;
+        }
+        java.util.Arrays.sort(all);
+        for (File entry : all) {
+            String name = entry.getName();
+            if (name.equals(ConfigDefaults.TREE_FILE)) {
+                entries.add(entry);
+            } else if (name.startsWith(".") || PROJECT_OWN.contains(name) || name.endsWith(".iml")) {
+                continue;
+            } else if (entry.isDirectory() ? holdsTreeFiles(entry) : isTreeFile(entry)) {
+                entries.add(entry);
+            }
+        }
+        return entries;
+    }
+
+    /** Whether discovery would read {@code file}: an XSD, or XML that is not plainly another format's. */
+    private static boolean isTreeFile(File file) {
+        String name = file.getName().toLowerCase(java.util.Locale.ROOT);
+        if (name.endsWith(".xsd")) {
+            return true;
+        }
+        if (!name.endsWith(".xml")) {
+            return false;
+        }
+        try {
+            return !Discovery.isForeign(Io.parseXmlFile(file).getDocumentElement());
+        } catch (Exception e) {
+            return true;   // broken XML in the tree is still the tree's, and discovery will say so
+        }
+    }
+
+    private static boolean holdsTreeFiles(File dir) {
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return false;
+        }
+        for (File child : children) {
+            if (child.getName().startsWith(".")) {
+                continue;   // discovery does not walk dot-folders either
+            }
+            if (child.isDirectory() ? holdsTreeFiles(child) : isTreeFile(child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Move {@code entries} from {@code dir} into {@code dir/objects}, which must not exist yet. All or nothing:
+     * when one move fails, the ones done are moved back before the failure is reported.
+     */
+    static File moveTree(File dir, List<File> entries) throws IOException {
+        java.nio.file.Path target = new File(dir, TREE_DIR).toPath();
+        if (Files.exists(target)) {
+            throw new IOException(target + " is there already; the tree is not moved into it.");
+        }
+        Files.createDirectory(target);
+        List<java.nio.file.Path[]> done = new ArrayList<>();
+        try {
+            for (File entry : entries) {
+                java.nio.file.Path to = target.resolve(entry.getName());
+                Files.move(entry.toPath(), to);
+                done.add(new java.nio.file.Path[] {entry.toPath(), to});
+            }
+        } catch (IOException e) {
+            for (int i = done.size() - 1; i >= 0; i--) {
+                try {
+                    Files.move(done.get(i)[1], done.get(i)[0]);
+                } catch (IOException back) {
+                    e.addSuppressed(back);
+                }
+            }
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException back) {
+                e.addSuppressed(back);
+            }
+            throw new IOException("could not move the tree into " + target + ", so nothing was moved: "
+                    + e.getMessage(), e);
+        }
+        return target.toFile();
+    }
+
+    /**
+     * Make {@code dir/objects} a tree: create the folder when it is missing, and write {@code template} as its
+     * {@code .midgie.properties}, which must not exist yet.
+     */
+    static File createTree(File dir, String template) throws IOException {
+        java.nio.file.Path tree = new File(dir, TREE_DIR).toPath();
+        Files.createDirectories(tree);
+        java.nio.file.Path file = tree.resolve(ConfigDefaults.TREE_FILE);
+        if (Files.exists(file)) {
+            throw new IOException(file + " is there already.");
+        }
+        write(file, template);
+        return file.toFile();
+    }
+
+    /**
+     * Add {@code /credentials.kdbx} to {@code dir/.gitignore}, or {@code null} when it is there already.
+     * Studio keeps the accounts of its environments in that file, encrypted with its master password; in the
+     * repository, every clone could try that password offline.
+     */
+    static String ignoreStudioCredentials(File dir) throws IOException {
+        return ignore(new File(dir, ".gitignore"), "/" + STUDIO_CREDENTIALS,
+                "# midPoint Studio's accounts, encrypted with its master password: not for the repository", "");
     }
 
     /**
@@ -291,23 +427,31 @@ final class IdeaProject {
      * the one it creates itself, which it no longer does once the folder exists.
      */
     private static String ignoreStudioState(File ideaDir) throws IOException {
-        File gitignore = new File(ideaDir, ".gitignore");
-        String entry = "/midpoint.xml";
+        return ignore(new File(ideaDir, ".gitignore"), "/midpoint.xml",
+                "# Studio's environments: servers from your own config, not the project's",
+                "# Default ignored files\n/shelf/\n/workspace.xml\n");
+    }
+
+    /**
+     * Add {@code entry}, under {@code comment}, to the {@code gitignore} file, creating it with {@code preamble}
+     * first when it is missing. Returns what was done, or {@code null} when the entry is there already.
+     */
+    private static String ignore(File gitignore, String entry, String comment, String preamble) throws IOException {
+        String bare = entry.substring(1);
+        String content = "";
         if (gitignore.isFile()) {
-            String content = Files.readString(gitignore.toPath(), StandardCharsets.UTF_8);
+            content = Files.readString(gitignore.toPath(), StandardCharsets.UTF_8);
             for (String line : content.split("\\R")) {
-                if (line.strip().equals(entry) || line.strip().equals("midpoint.xml")) {
+                if (line.strip().equals(entry) || line.strip().equals(bare)) {
                     return null;
                 }
             }
-            String separator = content.isEmpty() || content.endsWith("\n") ? "" : "\n";
-            write(gitignore.toPath(), content + separator
-                    + "# Studio's environments: servers from your own config, not the project's\n" + entry + "\n");
         } else {
-            write(gitignore.toPath(), "# Default ignored files\n/shelf/\n/workspace.xml\n"
-                    + "# Studio's environments: servers from your own config, not the project's\n" + entry + "\n");
+            content = preamble;
         }
-        return "Added " + entry + " to " + gitignore + ", so the environments stay yours.";
+        String separator = content.isEmpty() || content.endsWith("\n") ? "" : "\n";
+        write(gitignore.toPath(), content + separator + comment + "\n" + entry + "\n");
+        return "Added " + entry + " to " + gitignore + ".";
     }
 
     /**
