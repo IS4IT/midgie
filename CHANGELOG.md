@@ -14,12 +14,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.23.0] - 2026-12-09
 
-### Added
-
-- **`init --write-idea` sets a project up for IntelliJ IDEA and midPoint Studio.** It writes a `pom.xml` that puts midPoint's schema on the project's classpath, where Studio looks for it, and a Studio environment for every profile the tree's `.midgie.properties` declares, going to the server your config gives it; `.idea/midpoint.xml` is added to `.idea/.gitignore`, and Studio's encrypted `credentials.kdbx` to the project's `.gitignore`. It offers to move a tree at the project folder's root into `objects/`, taking along what the tree's config names, and to create `objects/` with a tree-local `.midgie.properties` where there is no tree; `--yes` accepts. Run again, it changes an existing pom's `midpoint.version` and the profiles' environments, nothing else.
-- **External Tools for IntelliJ IDEA.** `ide/intellij/midgie.xml` puts pull, pull with import, deploy, its dry run, a live diff and rollback on the right-click menu of the editor and the project tree, on the file or folder clicked, each asking for the profile first.
-- **`docs/studio.md`: using midgie with midPoint Studio.** Setting a project up, the day-to-day loop between Studio, the server and the tree, the tools, and the three Studio actions that damage a tree.
-
 ### Fixed
 
 - **XML that is not midPoint's is passed over without a warning.** A file whose root element is in another namespace, a Maven `pom.xml` say, no longer earns a warning on every run; it is named with `-v`. A file without a namespace keeps its warning: that is usually a midPoint object missing its `xmlns`.
