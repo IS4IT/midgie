@@ -862,6 +862,18 @@ class DiffCommandTest {
                 "the two passes must not both contribute a delta at one path: " + paths);
     }
 
+    @Test
+    void aCurrentObjectWithoutContainerIdsDiffsAgainstOneWithThem(@TempDir Path dir) throws Exception {
+        String assignment = "<targetRef oid=\"00000000-0000-0000-0000-000000000008\" type=\"RoleType\"/></assignment>\n";
+        File desired = write(dir, "desired.xml", role("d", "  <assignment id=\"1\">" + assignment));
+        File current = write(dir, "current.xml", role("d", "  <assignment>" + assignment));
+
+        DiffEngine.DiffResult result = engine().diff(desired, current, EquivalenceStrategy.REAL_VALUE,
+                DiffEngine.Scope.PRESENT, DiffEngine.MultiValueStrategy.replaceAll());
+
+        assertTrue(result.delta().getModifications().isEmpty(), result.delta().getModifications().toString());
+    }
+
     private static DiffEngine engine() {
         return new DiffEngine(prismContext);
     }

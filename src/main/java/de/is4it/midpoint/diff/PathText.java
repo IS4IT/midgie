@@ -45,7 +45,7 @@ final class PathText {
             if (ItemPath.isId(segment)) {
                 Long id = ItemPath.toIdOrNull(segment);
                 PrismContainerValue<?> entry = (id != null && item instanceof PrismContainer<?> container)
-                        ? container.findValue(id) : null;
+                        ? ContainerIds.byId(container, id) : null;
                 String key = (entry != null) ? NaturalKeys.keyOf((PrismContainer<?>) item, entry) : null;
                 text.append((key != null) ? "[" + key + "]"
                         : (id != null) ? "[" + id + "]" : ItemPathSegment.toString(segment));

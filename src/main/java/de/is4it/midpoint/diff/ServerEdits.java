@@ -185,7 +185,7 @@ final class ServerEdits {
                 if (!(item instanceof PrismContainer<?> container) || !(liveItem instanceof PrismContainer<?> liveList)) {
                     return List.of();
                 }
-                PrismContainerValue<?> liveEntry = liveList.findValue(id);
+                PrismContainerValue<?> liveEntry = ContainerIds.byId(liveList, id);
                 if (liveEntry == null) {
                     return List.of();
                 }

@@ -310,7 +310,7 @@ final class ApplyRules {
             PrismValue counterpart = null;
             if (liveItem instanceof PrismContainer<?> container && value instanceof PrismContainerValue<?> cv
                     && cv.getId() != null) {
-                counterpart = container.findValue(cv.getId());
+                counterpart = ContainerIds.byId(container, cv.getId());
             }
             values.add((counterpart != null) ? counterpart : value);
         }

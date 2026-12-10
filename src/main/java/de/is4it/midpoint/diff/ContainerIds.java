@@ -115,7 +115,7 @@ final class ContainerIds {
             if (id == null) {
                 continue;
             }
-            PrismContainerValue<?> sameId = live.findValue(id);
+            PrismContainerValue<?> sameId = byId(live, id);
             if (sameId != null && keysDiffer(key, value, sameId)) {
                 return "entry " + id + " holds a different " + NaturalKeys.names(desired) + " here";
             }
@@ -133,6 +133,22 @@ final class ContainerIds {
                         return "entry " + id + " here is the file's " + describe(sibling);
                     }
                 }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The entry of {@code container} with container id {@code id}, or {@code null}. prism's own
+     * {@code findValue(long)} fails on a list where an entry has no id — a file's, say.
+     */
+    static PrismContainerValue<?> byId(PrismContainer<?> container, Long id) {
+        if (id == null) {
+            return null;
+        }
+        for (PrismContainerValue<?> value : container.getValues()) {
+            if (id.equals(value.getId())) {
+                return value;
             }
         }
         return null;

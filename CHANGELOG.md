@@ -10,6 +10,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **`pull` leaves an empty element alone where the server holds only what it leaves out.** A file's `<activation/>` or `<capabilities/>`, where the server's value held nothing but operational items such as `effectiveStatus`, was deleted from the file. Inside a list entry without a natural key, an `<assignment>` say, the whole entry was rewritten from the server's, and it lost its container id. Deploy saw no difference in either case. `pull` now treats the two as the same and leaves the file as it is. It still writes no such element itself, and it still removes one where the server holds nothing at all.
+- **An offline `diff` no longer fails when one object's list entries have no container ids.** Comparing a file with `<assignment id="1">` against one with a plain `<assignment>` stopped with "Cannot invoke Long.longValue() because the return value of PrismContainerValue.getId() is null".
 
 ## [0.23.0] - 2026-12-09
 
