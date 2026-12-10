@@ -611,7 +611,8 @@ public class PullCommand implements Callable<Integer> {
             }
             List<Fragment> all = new ArrayList<>(inRun);
             all.addAll(outside);
-            ObjectSplitter.Split before = ObjectSplitter.split(stripped.object(), FragmentUnion.of(all));
+            ObjectSplitter.Split before = ObjectSplitter.split(stripped.object(),
+                    FragmentUnion.of(compared(all, stripped)));
             if (!before.conflicts().isEmpty()) {
                 for (String conflict : before.conflicts()) {
                     warn(candidate.label() + ": " + conflict + ". Its files are left as they are; deploy the "
@@ -622,14 +623,15 @@ public class PullCommand implements Callable<Integer> {
             ManagedProjection.Skip skip = new ManagedProjection.Skip(apply, Set.copyOf(stripped.incompletePaths()));
             List<Fragment> current = new ArrayList<>();
             for (Fragment fragment : inRun) {
-                Fragment result = edit(prismContext, editor, candidate, fragment, stripped.object(), skip, changes);
+                Fragment result = edit(prismContext, editor, candidate, fragment, stripped, skip, changes);
                 if (result == null) {
                     return refused();
                 }
                 current.add(result);
             }
             current.addAll(outside);
-            ObjectSplitter.Split split = ObjectSplitter.split(stripped.object(), FragmentUnion.of(current));
+            ObjectSplitter.Split split = ObjectSplitter.split(stripped.object(),
+                    FragmentUnion.of(compared(current, stripped)));
             if (!split.drift().isEmpty()) {
                 note("note: " + candidate.label() + ": the tree's files differ from the server at "
                         + String.join(", ", split.drift()) + ", which pull leaves as they are (a policy apply rule, "
@@ -656,6 +658,18 @@ public class PullCommand implements Callable<Integer> {
             warn(candidate.label() + ": " + e.getMessage());
             return refused();
         }
+    }
+
+    /**
+     * {@code fragments} as they are compared with the server: without an empty element where the server's value
+     * holds only what pull leaves out ({@link Exclusions#withoutHollow}). The files themselves keep it.
+     */
+    private static List<Fragment> compared(List<Fragment> fragments, Exclusions.Stripped stripped) {
+        List<Fragment> compared = new ArrayList<>();
+        for (Fragment fragment : fragments) {
+            compared.add(Fragment.of(Exclusions.withoutHollow(fragment.object(), stripped), fragment.sourceFile()));
+        }
+        return compared;
     }
 
     /**
@@ -819,12 +833,14 @@ public class PullCommand implements Callable<Integer> {
      * afterwards, or {@code null} — with a warning — when it cannot be edited.
      */
     private Fragment edit(PrismContext prismContext, ManagedFileEditor editor, Candidate candidate, Fragment fragment,
-            PrismObject<? extends Objectable> live, ManagedProjection.Skip skip, List<Change> changes)
+            Exclusions.Stripped live, ManagedProjection.Skip skip, List<Change> changes)
             throws IOException, com.evolveum.midpoint.util.exception.SchemaException {
         File file = fragment.sourceFile();
         List<ManagedProjection.Edit> edits;
         try {
-            edits = ManagedProjection.edits(fragment.object(), live, skip);
+            // Compared without what only says what the server says; the edits' paths hold for the file itself,
+            // as nothing but single-valued items is left out.
+            edits = ManagedProjection.edits(Exclusions.withoutHollow(fragment.object(), live), live.object(), skip);
         } catch (IllegalStateException e) {
             warn(candidate.label() + ": " + file + ": " + e.getMessage() + ".");
             return null;

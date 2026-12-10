@@ -5,6 +5,12 @@ All notable changes to midgie are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`pull` leaves an empty element alone where the server holds only what it leaves out.** A file's `<activation/>` or `<capabilities/>`, where the server's value held nothing but operational items such as `effectiveStatus`, was deleted from the file. Inside a list entry without a natural key, an `<assignment>` say, the whole entry was rewritten from the server's, and it lost its container id. Deploy saw no difference in either case. `pull` now treats the two as the same and leaves the file as it is. It still writes no such element itself, and it still removes one where the server holds nothing at all.
+
 ## [0.23.0] - 2026-12-09
 
 ### Added

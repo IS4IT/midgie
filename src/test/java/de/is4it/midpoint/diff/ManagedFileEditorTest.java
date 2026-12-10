@@ -209,6 +209,42 @@ class ManagedFileEditorTest {
     }
 
     @Test
+    void anEmptyElementWhereTheServerHoldsOnlyOperationalItemsStaysAndSoDoTheIds() throws Exception {
+        String file = """
+                <role xmlns="%s" oid="%s">
+                    <name>Help Desk</name>
+                    <description>old</description>
+                    <assignment id="1">
+                        <targetRef oid="00000000-0000-0000-0000-000000000008" type="RoleType"/>
+                        <activation/>
+                    </assignment>
+                    <activation/>
+                </role>
+                """.formatted(NS, OID);
+
+        String edited = pull(file, role("<description>new</description>"
+                + "<assignment id=\"1\"><targetRef oid=\"00000000-0000-0000-0000-000000000008\" type=\"RoleType\"/>"
+                + "<activation><effectiveStatus>enabled</effectiveStatus></activation></assignment>"
+                + "<activation><effectiveStatus>enabled</effectiveStatus></activation>"));
+
+        assertEquals(file.replace(">old<", ">new<"), edited);
+    }
+
+    @Test
+    void anEmptyElementTheServerDoesNotHoldGoes() throws Exception {
+        String file = """
+                <role xmlns="%s" oid="%s">
+                    <name>Help Desk</name>
+                    <activation/>
+                </role>
+                """.formatted(NS, OID);
+
+        String edited = pull(file, role(""));
+
+        assertEquals(file.replace("    <activation/>\n", ""), edited);
+    }
+
+    @Test
     void aFileInAnotherEncodingIsRefused() throws Exception {
         String file = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<role xmlns=\"" + NS + "\" oid=\"" + OID
                 + "\"><name>Help Desk</name><description>old</description></role>\n";
@@ -333,10 +369,9 @@ class ManagedFileEditorTest {
     private static String pull(String file, String live) throws Exception {
         String body = file.startsWith("﻿") ? file.substring(1) : file;
         PrismObject<? extends Objectable> parsed = prismContext.parseObject(body);
-        PrismObject<? extends Objectable> server =
-                Exclusions.strip(prismContext.parseObject(live), ApplyRules.none()).object();
-        List<ManagedProjection.Edit> edits = ManagedProjection.edits(parsed, server,
-                new ManagedProjection.Skip(ApplyRules.none(), Set.of()));
+        Exclusions.Stripped server = Exclusions.strip(prismContext.parseObject(live), ApplyRules.none());
+        List<ManagedProjection.Edit> edits = ManagedProjection.edits(Exclusions.withoutHollow(parsed, server),
+                server.object(), new ManagedProjection.Skip(ApplyRules.none(), Set.of()));
         return new ManagedFileEditor(prismContext).edit(file, parsed, edits).text();
     }
 
