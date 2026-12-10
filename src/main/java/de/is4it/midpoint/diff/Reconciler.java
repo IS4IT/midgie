@@ -274,6 +274,10 @@ final class Reconciler {
         if (removesRestricted != null) {
             return fail(restType, targetOid, removesRestricted);
         }
+        String removesSecret = DiffEngine.protectedValueLost(delta, current);
+        if (removesSecret != null) {
+            return fail(restType, targetOid, removesSecret);
+        }
         // A second projection when there are removals (judgeRemovals made the first, of the diff alone), and on
         // purpose: applying only the removals to that first result would be cheaper, but the removals have just
         // been merged into the diff's own item deltas for the same paths, and that merged PATCH is what midPoint

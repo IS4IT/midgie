@@ -284,7 +284,7 @@ final class ApplyRules {
     }
 
     /** Whether any modification in {@code delta} adds a value at {@code path}. */
-    private static boolean addsAt(ObjectDelta<? extends Objectable> delta, ItemPath path) {
+    static boolean addsAt(ObjectDelta<? extends Objectable> delta, ItemPath path) {
         for (ItemDelta<?, ?> mod : delta.getModifications()) {
             Collection<? extends PrismValue> added = mod.getValuesToAdd();
             if (added != null && !added.isEmpty() && mod.getPath().equivalent(path)) {
@@ -294,7 +294,7 @@ final class ApplyRules {
         return false;
     }
 
-    private static boolean isSingleValued(ItemDelta<?, ?> mod) {
+    static boolean isSingleValued(ItemDelta<?, ?> mod) {
         return mod.getDefinition() != null && mod.getDefinition().isSingleValue();
     }
 
@@ -302,7 +302,7 @@ final class ApplyRules {
      * The server's own copy of each deleted container value, found by id, so what is judged is what the delete
      * will actually remove; a value without an id, or one the server does not hold, is judged as sent.
      */
-    private static List<PrismValue> liveCounterparts(Collection<? extends PrismValue> deleted,
+    static List<PrismValue> liveCounterparts(Collection<? extends PrismValue> deleted,
             PrismObject<? extends Objectable> live, ItemPath path) {
         Item<?, ?> liveItem = (live != null) ? live.findItem(path) : null;
         List<PrismValue> values = new ArrayList<>();

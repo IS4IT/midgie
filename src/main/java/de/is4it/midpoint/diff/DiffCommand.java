@@ -281,6 +281,13 @@ public class DiffCommand implements Callable<Integer> {
                 return EXIT_ERROR;
             }
 
+            // Refuse a delta that would remove a secret along with its container, as deploy does.
+            String removesSecret = DiffEngine.protectedValueLost(result.delta(), current);
+            if (removesSecret != null) {
+                System.err.println("midgie: " + removesSecret + ".");
+                return EXIT_ERROR;
+            }
+
             // Refuse a delta that would leave one entry of a keyed list twice (see NaturalKeys.introducedDuplicates).
             DiffEngine.Projection projection = DiffEngine.project(current, result.delta());
             if (projection.failure() != null && !quiet) {

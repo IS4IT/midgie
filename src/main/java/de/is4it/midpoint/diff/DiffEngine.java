@@ -270,6 +270,11 @@ public final class DiffEngine {
         NestedSmartReferences.Resolved nested = NestedSmartReferences.resolve(desired, live, smartRefs);
         desired = nested.desired();
 
+        // Likewise a protected value inside a list entry compared by content: the file leaves the secret out (pull
+        // never writes one), so the entry would differ as a whole and be replaced, the server's secret with it.
+        NestedProtectedValues.Resolved secrets = NestedProtectedValues.resolve(desired, live);
+        desired = secrets.desired();
+
         // before.diff(after) => delta that, applied to `before`, yields `after`. before = live,
         // after = desired, so the delta reconciles the live object to the desired state. REAL_VALUE
         // matches container/property values by content (ignoring PCV ids), which yields clean whole-value
@@ -279,6 +284,7 @@ public final class DiffEngine {
         List<String> equivalenceChoices = new ArrayList<>();
         List<String> keyPairingDeclined = new ArrayList<>(trusted.notes());
         keyPairingDeclined.addAll(nested.notes());
+        keyPairingDeclined.addAll(secrets.notes());
         ObjectDelta<? extends Objectable> delta =
                 reconcile(live, desired, equivalence, equivalenceChoices, keyPairingDeclined);
 
@@ -309,6 +315,7 @@ public final class DiffEngine {
         // the paths. midPoint owns password rotation; a genuine password change must go through its own
         // credential API, not a blind PATCH of stale ciphertext.
         List<String> protectedSkipped = stripProtectedValues(delta, live);
+        secrets.skippedPaths().stream().filter(p -> !protectedSkipped.contains(p)).forEach(protectedSkipped::add);
 
         // An item the server marked incomplete was not sent, and "not sent" is not "empty". LiveLookup
         // re-reads such an object asking for those items; anything still incomplete here is something the
@@ -1024,9 +1031,9 @@ public final class DiffEngine {
      * Drop item deltas that touch a {@link ProtectedStringType} value and return their paths. An item is
      * protected either by its schema definition (type is {@code ProtectedStringType}, e.g.
      * {@code credentials/password/value}) or by carrying a protected real value directly (a fallback for
-     * when no definition is attached). Nested protected values inside a larger added/deleted container
-     * (e.g. a password buried in an added assignment) are not detected here; those are rare and would need
-     * a deep value walk — call this out in the docs rather than pretend it is handled.
+     * when no definition is attached). A protected value inside a list entry compared by content is kept by
+     * {@link NestedProtectedValues} before the diff, and a change that would still remove one along with its
+     * container is refused by {@link #protectedValueLost}.
      */
     private static List<String> stripProtectedValues(ObjectDelta<?> delta, PrismObject<?> live) {
         List<String> skipped = new ArrayList<>();
@@ -1145,6 +1152,70 @@ public final class DiffEngine {
     @SuppressWarnings({ "unchecked", "rawtypes" })
     private static void setEstimatedOldValues(ItemDelta<?, ?> mod, List<PrismValue> values) {
         ((ItemDelta) mod).setEstimatedOldValues(values);
+    }
+
+    /**
+     * Why {@code delta} may not be applied because it removes a protected value along with the container that
+     * holds it, or {@code null} when it does not. The rule is {@link ApplyRules#removedWithContainer}'s: a
+     * container value deleted while the same change adds one at that path is replaced whole, and a deleted
+     * single-valued container leaves the object without it — either way the server's secret goes, and the file
+     * cannot bring it back, as midgie never writes one. A delete of one list entry with nothing added in its place
+     * removes that entry on purpose, secret and all, and goes through.
+     *
+     * @param live the object as the server holds it, whose values the deletes are resolved against
+     */
+    static String protectedValueLost(ObjectDelta<? extends Objectable> delta, PrismObject<? extends Objectable> live) {
+        if (delta == null) {
+            return null;
+        }
+        for (ItemDelta<?, ?> mod : delta.getModifications()) {
+            Collection<? extends PrismValue> deleted = mod.getValuesToDelete();
+            if (deleted == null || deleted.isEmpty() || isProtected(mod)) {
+                continue;
+            }
+            boolean replacedWhole = ApplyRules.addsAt(delta, mod.getPath());
+            if (!replacedWhole && !ApplyRules.isSingleValued(mod)) {
+                continue;
+            }
+            for (PrismValue value : ApplyRules.liveCounterparts(deleted, live, mod.getPath())) {
+                List<String> secrets = new ArrayList<>();
+                collectProtected(value, "", secrets);
+                if (secrets.isEmpty()) {
+                    continue;
+                }
+                String path = PathText.of(mod.getPath(), live);
+                String items = String.join(", ", secrets);
+                if (replacedWhole) {
+                    Long id = (value instanceof PrismContainerValue<?> container) ? container.getId() : null;
+                    return "changing a value of " + path + " replaces it whole, which would remove the protected "
+                            + "value " + items + " from the server, and midgie never writes one back. Give the entry "
+                            + "its container id in the file" + ((id != null) ? " (id=\"" + id + "\")" : "")
+                            + ", so the change is made inside it";
+                }
+                return "removing " + path + " would remove the protected value " + items + " from the server, "
+                        + "and midgie never writes one back";
+            }
+        }
+        return null;
+    }
+
+    /** The paths, under {@code prefix}, of the protected items anywhere inside {@code value}. */
+    private static void collectProtected(PrismValue value, String prefix, List<String> found) {
+        if (!(value instanceof PrismContainerValue<?> container)) {
+            return;
+        }
+        for (Item<?, ?> item : container.getItems()) {
+            String here = (prefix.isEmpty() ? "" : prefix + "/") + item.getElementName().getLocalPart();
+            if (isProtectedItem(item)) {
+                if (!found.contains(here)) {
+                    found.add(here);
+                }
+            } else if (item instanceof PrismContainer<?> nested) {
+                for (PrismContainerValue<?> child : nested.getValues()) {
+                    collectProtected(child, here, found);
+                }
+            }
+        }
     }
 
     static boolean isProtectedItem(Item<?, ?> item) {
@@ -1390,6 +1461,8 @@ public final class DiffEngine {
         if (live != null) {
             // With the diff's own view of which ids are this server's, or a foreign id would count as declared.
             PrismObject<? extends Objectable> pairable = ContainerIds.trustedOnly(desired, live).desired();
+            // And with its view of an entry that lacks only the server's secret, or it would count as not declared.
+            pairable = NestedProtectedValues.resolve(pairable, live).desired();
             collectLiveOnly(pairable.getValue(), live.getValue(), ItemPath.EMPTY_PATH, found);
         }
         return new ArrayList<>(found.values());
