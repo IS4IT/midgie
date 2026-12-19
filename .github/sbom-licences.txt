@@ -11,8 +11,8 @@
 #
 # Licences, as SPDX identifiers, one per line:
 Apache-2.0
+BSD-2-Clause
 BSD-3-Clause
-BSD-4-Clause
 MIT
 EPL-2.0
 LGPL-2.1-only
@@ -25,3 +25,15 @@ EUPL-1.2
 # midPoint, prism, axiom and Evolveum's commons are EUPL-1.2 (midPoint's LICENSE; prism-api's MANIFEST.MF
 # says "EUPL-1.2 or later"), but their POMs carry no <licenses> block.
 com.evolveum.*:*  EUPL-1.2
+
+# Libraries whose SBOM licence is wrong, with the licence established by hand: a group:artifact pattern,
+# the licence the library really carries (which must be listed above), then the licence the SBOM claims.
+# The correction applies only while the SBOM still claims exactly that licence, so a library that later
+# declares something else is checked as usual.
+#
+# CycloneDX maps the bare names "BSD", "BSD License" and "The BSD License" to BSD-4-Clause. stax2-api and
+# staxmate (both via prism-impl) declare those names, but link to opensource.org/licenses/bsd-license.php,
+# which is BSD-2-Clause; stax2-api 4.x names "The BSD 2-Clause License" with the same link, and staxmate's
+# LICENSE.txt says "new BSD". Neither carries BSD-4-Clause's advertising clause.
+org.codehaus.woodstox:stax2-api  BSD-2-Clause  BSD-4-Clause
+org.codehaus.staxmate:staxmate   BSD-3-Clause  BSD-4-Clause

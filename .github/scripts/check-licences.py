@@ -8,8 +8,9 @@ Usage: python3 check-licences.py <bom.json> <allowlist>
 
 Every licence on every component must be listed, so a dual-licensed library (logback: EPL-2.0 or
 LGPL-2.1) needs both. A component without any licence must match one of the allowlist's group:artifact
-patterns, which record a licence established by hand. Exit codes: 0 all known, 1 something to review,
-2 the inputs could not be read.
+patterns, which record a licence established by hand. A group:artifact entry with a third field corrects a
+licence the SBOM gets wrong: where the component declares that third licence, the second is checked in its
+place. Exit codes: 0 all known, 1 something to review, 2 the inputs could not be read.
 """
 
 import fnmatch
@@ -18,7 +19,7 @@ import sys
 
 
 def read_allowlist(path):
-    licences, reviewed = set(), []
+    licences, reviewed, corrections = set(), [], []
     with open(path, encoding="utf-8") as f:
         for number, raw in enumerate(f, 1):
             line = raw.split("#", 1)[0].strip()
@@ -26,17 +27,33 @@ def read_allowlist(path):
                 continue
             fields = line.split()
             if ":" in fields[0]:
-                if len(fields) != 2:
-                    raise ValueError(f"{path}:{number}: expected 'group:artifact licence', got '{line}'")
-                reviewed.append((fields[0], fields[1], number))
+                if len(fields) == 2:
+                    reviewed.append((fields[0], fields[1], number))
+                elif len(fields) == 3:
+                    corrections.append((fields[0], fields[1], fields[2], number))
+                else:
+                    raise ValueError(f"{path}:{number}: expected 'group:artifact licence [claimed-licence]', "
+                                     f"got '{line}'")
             elif len(fields) == 1:
                 licences.add(fields[0])
             else:
                 raise ValueError(f"{path}:{number}: expected one licence per line, got '{line}'")
-    for pattern, licence, number in reviewed:
+    for pattern, licence, *_, number in reviewed + corrections:
         if licence not in licences:
             raise ValueError(f"{path}:{number}: '{pattern}' is recorded as {licence}, which is not listed")
-    return licences, reviewed
+    return licences, reviewed, corrections
+
+
+def corrected(coordinates, declared, corrections):
+    """The declared licences, each one an allowlist correction covers replaced by the licence it records."""
+    result = []
+    for licence in declared:
+        for pattern, actual, claimed, _ in corrections:
+            if licence == claimed and fnmatch.fnmatchcase(coordinates, pattern):
+                licence = actual
+                break
+        result.append(licence)
+    return result
 
 
 def licences_of(component):
@@ -53,7 +70,7 @@ def licences_of(component):
 
 def main(bom_path, allowlist_path):
     try:
-        licences, reviewed = read_allowlist(allowlist_path)
+        licences, reviewed, corrections = read_allowlist(allowlist_path)
         with open(bom_path, encoding="utf-8") as f:
             components = json.load(f).get("components", [])
     except (OSError, ValueError) as e:
@@ -64,7 +81,7 @@ def main(bom_path, allowlist_path):
     for component in components:
         coordinates = f"{component.get('group', '')}:{component['name']}"
         name = f"{coordinates}:{component.get('version', '?')}"
-        declared = licences_of(component)
+        declared = corrected(coordinates, licences_of(component), corrections)
         if not declared:
             if not any(fnmatch.fnmatchcase(coordinates, pattern) for pattern, _, _ in reviewed):
                 problems.append(f"{name}: declares no licence and no group:artifact entry covers it")
