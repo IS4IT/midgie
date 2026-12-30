@@ -27,6 +27,12 @@ the gap is. ⭐ marks a good first cluster (small, independent, high-value).
 - [x] **PolyString / reference diffing** — `polyStringAndReferenceDoNotChurn`: no drift on an expanded-vs-shorthand PolyString name or a `targetRef` under a different container id; real drift on a changed name/ref.
 - [x] **Type/OID cross-check** — `DiffEngine.diff` throws if desired and live both carry an OID and they differ (already refused mismatched types); a desired template without an OID is still allowed.
 - [x] **Merge natural-keys footgun** — `DiffEngine` now detects per delta when a merge would edit an accrued (live-only) value in place (an id/natural-key-considering strategy pairs it with a desired value and produces a deep in-place edit merge can't preserve). Both `diff` and `apply` **refuse by default** (exit 2) with the offending paths; `--allow-inplace-merge` downgrades to a warning and proceeds. An in-place edit of a value that *is* in desired (managed) is not flagged. Replaces the old imprecise up-front "merge + non-real-value" warning.
+- [ ] **Read resources with `?options=raw`.** midPoint returns a resource that inherits from a template (`<super>`) merged with
+  that template, on GET and on search; only `raw` returns what is stored. midgie doesn't ask for `raw`, so it compares the desired
+  file with the merged resource. Seen with 0.23.0 on midPoint 4.11.2: if the inheriting resource overrides part of an inherited
+  `objectType`, an untracked tree plans to delete the inherited rest on every run, and `pull --import` would write inherited
+  settings into the tree. Workaround: keep only the connection in the inheriting resource, and set `import=no` for it in the policy.
+  To check: every read path (`diff`, `deploy`, `pull`, rollback) and that `raw` has no side effects on resources without a template.
 
 ## E. I/O ergonomics
 - [x] **stdin/stdout plumbing** — desired (and offline live) read from `-`; write with `-o <file>`; `--format json` alongside xml/summary.
